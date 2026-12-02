@@ -1350,3 +1350,485 @@ def test_full_ingest_qdrant_fts5_and_incremental_manifest(
     with FTSIndexWriter(fts_path) as fts_after:
         assert fts_after.count() == len(points)
 
+
+# ---------------------------------------------------------------------------
+# Cycle 4: Hybrid Retrieval, Reranking, Query Transform & Contract Tool Tests
+# ---------------------------------------------------------------------------
+
+
+def _build_cycle4_indexed_corpus(
+    tmp_path: Path,
+) -> tuple[RetrievalSettings, _FakeDeterministicEmbedder]:
+    """Index a mixed DOC + EMAIL + SLACK corpus with timestamps and doc metadata."""
+    from core.ingest import Chunk, HybridIndexer
+
+    store_dir = tmp_path / "store_c4"
+    qdrant_dir = store_dir / "qdrant"
+    fts_path = store_dir / "fts.sqlite"
+    manifest_path = store_dir / "manifest.json"
+
+    settings = RetrievalSettings(
+        raw_data_dir=str(tmp_path / "raw"),
+        qdrant_path=str(qdrant_dir),
+        qdrant_collection="chunks",
+        fts_sqlite_path=str(fts_path),
+        manifest_path=str(manifest_path),
+        dense_top_k=10,
+        sparse_top_k=10,
+        rrf_k=60,
+        final_top_k=8,
+        rerank=False,
+    )
+    embedder = _FakeDeterministicEmbedder(dim=16)
+
+    chunks = [
+        Chunk(
+            chunk_id="chunk-doc-pdf-1",
+            source_type="PDF",
+            source_id="docs/policy.pdf",
+            source_path=tmp_path / "raw" / "docs" / "policy.pdf",
+            source_ref="docs/policy.pdf",
+            locator="p3",
+            chunk_index=0,
+            text="EMP-001 authorized Q1 budget variance override under policy v2.",
+            token_count=10,
+            timestamp="2026-04-02T10:00:00Z",
+            metadata={"doc_type": "policy", "version": "2", "entities": ["EMP-001"]},
+        ),
+        Chunk(
+            chunk_id="chunk-doc-md-1",
+            source_type="MARKDOWN",
+            source_id="docs/runbook.md",
+            source_path=tmp_path / "raw" / "docs" / "runbook.md",
+            source_ref="docs/runbook.md",
+            locator="Escalation",
+            chunk_index=0,
+            text="Legacy escalation runbook archived before April freeze.",
+            token_count=7,
+            timestamp="2026-03-10T08:00:00Z",
+            metadata={"doc_type": "runbook", "version": "1"},
+        ),
+        Chunk(
+            chunk_id="chunk-doc-txt-1",
+            source_type="TEXT",
+            source_id="docs/memo.txt",
+            source_path=tmp_path / "raw" / "docs" / "memo.txt",
+            source_ref="docs/memo.txt",
+            locator="",
+            chunk_index=0,
+            text="General office memo regarding quarterly planning.",
+            token_count=6,
+            timestamp="2026-04-15T12:00:00Z",
+            metadata={"doc_type": "memo", "version": "1"},
+        ),
+        Chunk(
+            chunk_id="chunk-email-1",
+            source_type="EMAIL",
+            source_id="emails/emails.json",
+            source_path=tmp_path / "raw" / "emails" / "emails.json",
+            source_ref="EM-0001",
+            locator="",
+            chunk_index=0,
+            text="Subject: Override Approval. EMP-001 approved vendor invoice #4421.",
+            token_count=9,
+            timestamp="2026-04-03T15:30:00Z",
+            metadata={"sender": "alice@example.com", "entities": ["EMP-001"]},
+        ),
+        Chunk(
+            chunk_id="chunk-slack-1",
+            source_type="SLACK",
+            source_id="slack/messages.json",
+            source_path=tmp_path / "raw" / "slack" / "messages.json",
+            source_ref="SL-0001",
+            locator="",
+            chunk_index=0,
+            text="[#ops | 2026-04-04T09:00:00Z] Carol: Flagged SL-0001 anomaly for EMP-001.",
+            token_count=11,
+            timestamp="2026-04-04T09:00:00Z",
+            metadata={"channel_name": "ops", "message_id": "SL-0001"},
+        ),
+    ]
+
+    with HybridIndexer(
+        embedder=embedder,
+        qdrant=__import__("core.ingest", fromlist=["QdrantIndexWriter"]).QdrantIndexWriter(
+            qdrant_path=qdrant_dir,
+            collection_name="chunks",
+            settings=settings,
+        ),
+        fts=FTSIndexWriter(db_path=fts_path, settings=settings),
+    ) as indexer:
+        indexer.index_chunks(chunks)
+
+    manifest = ManifestStore(manifest_path=manifest_path, settings=settings)
+    manifest.record_update(
+        relative_path="docs/policy.pdf",
+        sha256="sha-pdf",
+        source_kind="pdf",
+        chunk_count=1,
+        size_bytes=1024,
+    )
+    manifest.record_update(
+        relative_path="emails/emails.json",
+        sha256="sha-email",
+        source_kind="email",
+        chunk_count=1,
+        size_bytes=512,
+    )
+    manifest.record_update(
+        relative_path="slack/messages.json",
+        sha256="sha-slack",
+        source_kind="slack",
+        chunk_count=1,
+        size_bytes=256,
+    )
+    return settings, embedder
+
+
+def test_dense_search_and_metadata_filtering_closes_qdrant_cleanly(tmp_path: Path) -> None:
+    from core.retrieval import DenseRetriever, build_qdrant_filter, normalize_filters
+
+    settings, embedder = _build_cycle4_indexed_corpus(tmp_path)
+    retriever = DenseRetriever(settings=settings, embedder=embedder)
+
+    # Verify Filter(must=[...]) structure explicitly
+    qfilter = build_qdrant_filter(
+        normalize_filters(
+            {
+                "source_type": "DOC",
+                "date_from": "2026-04-01",
+                "date_to": "2026-04-05",
+                "doc_type": "policy",
+                "version": "2",
+            }
+        )
+    )
+    assert qfilter is not None and len(qfilter.must) == 4
+
+    hits = retriever.search(
+        "EMP-001 budget variance policy",
+        top_k=5,
+        filters={
+            "source_type": "DOC",
+            "date_from": "2026-04-01T00:00:00Z",
+            "date_to": "2026-04-05T23:59:59Z",
+            "doc_type": "policy",
+            "version": "2",
+        },
+    )
+    assert len(hits) == 1
+    assert hits[0].chunk_id == "chunk-doc-pdf-1"
+    assert hits[0].source_type == "PDF"
+    assert hits[0].locator == "p3"
+    assert "EMP-001 authorized Q1 budget variance" in hits[0].text
+    assert hits[0].dense_rank == 1
+
+    # Verify Qdrant client was closed cleanly (another QdrantClient can open without lock error)
+    check_client = QdrantClient(path=str(settings.resolve_path(settings.qdrant_path)))
+    try:
+        assert check_client.collection_exists("chunks")
+    finally:
+        check_client.close()
+
+
+def test_bm25_exact_id_lookup_special_chars_and_filters(tmp_path: Path) -> None:
+    from core.retrieval import BM25Retriever, sanitize_fts5_query
+
+    settings, _ = _build_cycle4_indexed_corpus(tmp_path)
+    retriever = BM25Retriever(settings=settings)
+
+    # Exact hyphenated IDs across text and source_ref
+    emp_hits = retriever.search("EMP-001")
+    assert {h.chunk_id for h in emp_hits} == {"chunk-doc-pdf-1", "chunk-email-1", "chunk-slack-1"}
+
+    email_hits = retriever.search("EM-0001")
+    assert [h.chunk_id for h in email_hits] == ["chunk-email-1"]
+
+    slack_hits = retriever.search("SL-0001")
+    assert [h.chunk_id for h in slack_hits] == ["chunk-slack-1"]
+
+    # FTS5 operator / special-character safety (must never raise sqlite3.OperationalError)
+    tricky_queries = [
+        "",
+        "   ",
+        "---",
+        '"unclosed quote',
+        "AND OR NOT NEAR",
+        "text:secret",
+        "EMP-001* AND (override OR NOT invoice) ^2 +1 -bad",
+        "invoice #4421 / $100% @alice",
+    ]
+    for raw in tricky_queries:
+        res = retriever.search(raw)
+        assert isinstance(res, list)
+    assert sanitize_fts5_query("--- ??") is None
+
+    # UTC date range + source_type filtering
+    filtered = retriever.search(
+        "runbook policy",
+        filters={"source_type": "DOC", "date_from": "2026-04-01", "date_to": "2026-04-10"},
+    )
+    assert [h.chunk_id for h in filtered] == ["chunk-doc-pdf-1"]
+
+
+def test_rrf_fusion_ranking_and_deduplication() -> None:
+    from core.retrieval import RetrievedChunk, fuse_hybrid
+
+    c1 = RetrievedChunk(
+        chunk_id="c1",
+        source_type="PDF",
+        source_ref="a.pdf",
+        locator="p1",
+        text="Alpha chunk",
+        score=0.9,
+        dense_rank=1,
+        dense_score=0.9,
+    )
+    c2 = RetrievedChunk(
+        chunk_id="c2",
+        source_type="PDF",
+        source_ref="b.pdf",
+        locator="p2",
+        text="Beta chunk",
+        score=0.8,
+        dense_rank=2,
+        dense_score=0.8,
+    )
+    c2_sparse = c2.model_copy(
+        update={
+            "score": 5.2,
+            "dense_rank": None,
+            "dense_score": None,
+            "sparse_rank": 1,
+            "sparse_score": 5.2,
+        }
+    )
+    c3_sparse = RetrievedChunk(
+        chunk_id="c3",
+        source_type="EMAIL",
+        source_ref="EM-0002",
+        locator="",
+        text="Gamma email",
+        score=3.1,
+        sparse_rank=2,
+        sparse_score=3.1,
+    )
+
+    fused = fuse_hybrid([c1, c2, c1], [c2_sparse, c3_sparse], rrf_k=60)
+    # c2 appears in both dense (#2) and sparse (#1) -> highest RRF score and deduplicated
+    assert [hit.chunk_id for hit in fused] == ["c2", "c1", "c3"]
+    assert fused[0].rrf_score == pytest.approx((1.0 / 62) + (1.0 / 61))
+    assert fused[0].dense_rank == 2
+    assert fused[0].sparse_rank == 1
+    assert fused[1].rrf_score == pytest.approx(1.0 / 61)
+
+
+def test_reranker_toggle_lazy_loading_and_errors() -> None:
+    from core.retrieval import CrossEncoderReranker, RerankError, RetrievedChunk, apply_reranker
+
+    chunks = [
+        RetrievedChunk(
+            chunk_id="c1",
+            source_type="PDF",
+            source_ref="a.pdf",
+            locator="p1",
+            text="First passage",
+            score=0.5,
+        ),
+        RetrievedChunk(
+            chunk_id="c2",
+            source_type="PDF",
+            source_ref="b.pdf",
+            locator="p2",
+            text="Second passage",
+            score=0.4,
+        ),
+    ]
+
+    load_calls = 0
+
+    class _FakeCrossEncoder:
+        def predict(self, pairs: Sequence[tuple[str, str]], **kwargs: object) -> list[float]:
+            assert len(pairs) == 2
+            return [0.15, 0.92]
+
+    def _loader(model_name: str) -> _FakeCrossEncoder:
+        nonlocal load_calls
+        load_calls += 1
+        assert model_name == "BAAI/bge-reranker-base"
+        return _FakeCrossEncoder()
+
+    reranker = CrossEncoderReranker(model_name="BAAI/bge-reranker-base", model_loader=_loader)
+    assert not reranker.is_loaded
+
+    # Disabled toggle bypasses without loading CrossEncoder
+    disabled_cfg = RetrievalSettings(rerank=False)
+    bypassed = apply_reranker("query", chunks, settings=disabled_cfg, reranker=reranker, top_k=2)
+    assert [c.chunk_id for c in bypassed] == ["c1", "c2"]
+    assert load_calls == 0
+    assert not reranker.is_loaded
+
+    # Enabled toggle loads lazily and reorders by rerank_score
+    enabled_cfg = RetrievalSettings(rerank=True)
+    reranked = apply_reranker("query", chunks, settings=enabled_cfg, reranker=reranker, top_k=2)
+    assert load_calls == 1
+    assert reranker.is_loaded
+    assert [c.chunk_id for c in reranked] == ["c2", "c1"]
+    assert reranked[0].rerank_score == pytest.approx(0.92)
+
+    # Error chaining into RerankError
+    broken = CrossEncoderReranker(
+        model_name="broken/reranker",
+        model_loader=lambda _: (_ for _ in ()).throw(RuntimeError("offline")),
+    )
+    with pytest.raises(RerankError, match="Failed to load reranker model"):
+        broken.rerank("query", chunks)
+
+
+def test_query_transform_success_and_graceful_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    from langchain_core.messages import AIMessage
+
+    from core.llm.exceptions import LLMConfigurationError
+    from core.retrieval import rewrite_query
+
+    class _FakeLLM:
+        def __init__(self, content: str) -> None:
+            self._content = content
+            self.closed = False
+
+        def invoke(self, prompt: str) -> AIMessage:
+            return AIMessage(content=self._content)
+
+        def close(self) -> None:
+            self.closed = True
+
+    fake_llm = _FakeLLM(
+        '```json\n["EMP-001 budget variance", "policy v2 override authorization", '
+        '"EMP-001 budget variance"]\n```'
+    )
+    monkeypatch.setattr("core.retrieval.query_transform.get_llm", lambda **kwargs: fake_llm)
+    variants = rewrite_query("EMP-001 override")
+    assert fake_llm.closed is True
+    assert variants == [
+        "EMP-001 override",
+        "EMP-001 budget variance",
+        "policy v2 override authorization",
+    ]
+
+    # Graceful fallback when LLM credentials/providers fail
+    def _raise_config(**kwargs: object) -> object:
+        raise LLMConfigurationError("Missing GEMINI_API_KEY")
+
+    monkeypatch.setattr("core.retrieval.query_transform.get_llm", _raise_config)
+    fallback = rewrite_query("EMP-001 override")
+    assert fallback == ["EMP-001 override"]
+
+
+def test_contract_tools_citations_catalog_smoke_and_non_raising_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from core.retrieval import (
+        Evidence,
+        ToolResult,
+        cite,
+        get_source_catalog,
+        search_comms,
+        search_documents,
+    )
+    from scripts.retrieval_smoke_check import main as retrieval_smoke_main
+
+    # 1. Exact CTO citation formats
+    assert cite("DOC", "docs/report.pdf", "p3") == "[DOC: docs/report.pdf#p3]"
+    assert cite("DOC", "docs/memo.txt", "") == "[DOC: docs/memo.txt]"
+    assert cite("SQL", "employees", "row_42") == "[SQL: employees:row_42]"
+    assert cite("LOG", "app.log", "line_12") == "[LOG: app.log:line_12]"
+    assert cite("EMAIL", "EM-0001") == "[EMAIL: EM-0001]"
+    assert cite("SLACK", "SL-0001") == "[SLACK: SL-0001]"
+
+    settings, embedder = _build_cycle4_indexed_corpus(tmp_path)
+    monkeypatch.setenv("RETRIEVAL_QDRANT_PATH", settings.qdrant_path)
+    monkeypatch.setenv("RETRIEVAL_QDRANT_COLLECTION", settings.qdrant_collection)
+    monkeypatch.setenv("RETRIEVAL_FTS_SQLITE_PATH", settings.fts_sqlite_path)
+    monkeypatch.setenv("RETRIEVAL_MANIFEST_PATH", settings.manifest_path)
+    monkeypatch.setenv("RETRIEVAL_RERANK", "false")
+    monkeypatch.setattr(
+        "core.retrieval.dense.SentenceTransformerEmbedder",
+        lambda settings=None: embedder,
+    )
+    monkeypatch.setattr(
+        "core.retrieval.query_transform.get_llm",
+        lambda **kwargs: (_ for _ in ()).throw(RuntimeError("offline test")),
+    )
+
+    # 2. search_documents scoped to DOC
+    doc_res = search_documents("EMP-001 budget variance", k=5)
+    assert isinstance(doc_res, ToolResult)
+    assert doc_res.tool == "search_documents"
+    assert doc_res.ok is True
+    assert doc_res.error is None
+    assert len(doc_res.evidence) >= 1
+    assert all(isinstance(ev, Evidence) for ev in doc_res.evidence)
+    assert all(ev.source_type == "DOC" for ev in doc_res.evidence)
+    assert doc_res.evidence[0].citation == "[DOC: docs/policy.pdf#p3]"
+    assert doc_res.evidence[0].entities == ["EMP-001"]
+
+    # Memo with empty locator omits '#'
+    memo_res = search_documents("quarterly planning", k=5, filters={"source_ref": "docs/memo.txt"})
+    assert memo_res.ok is True
+    assert len(memo_res.evidence) == 1
+    assert memo_res.evidence[0].citation == "[DOC: docs/memo.txt]"
+
+    # 3. search_comms scoped to EMAIL + SLACK
+    comms_res = search_comms("EMP-001", k=5)
+    assert comms_res.tool == "search_comms"
+    assert comms_res.ok is True
+    assert {ev.source_type for ev in comms_res.evidence} == {"EMAIL", "SLACK"}
+    assert {ev.citation for ev in comms_res.evidence} == {
+        "[EMAIL: EM-0001]",
+        "[SLACK: SL-0001]",
+    }
+
+    # 4. get_source_catalog backed by ManifestStore
+    catalog = get_source_catalog()
+    assert [entry["relative_path"] for entry in catalog] == [
+        "docs/policy.pdf",
+        "emails/emails.json",
+        "slack/messages.json",
+    ]
+    assert [entry["source_type"] for entry in catalog] == ["DOC", "EMAIL", "SLACK"]
+
+    # 5. Smoke check CLI succeeds on populated stores
+    smoke_exit = retrieval_smoke_main(["--query", "EMP-001", "--k", "2"])
+    assert smoke_exit == 0
+    smoke_out = capsys.readouterr().out
+    assert "Hybrid Retrieval Smoke Check" in smoke_out
+    assert "[search_documents OK]" in smoke_out
+    assert "[search_comms OK]" in smoke_out
+
+    # 6. Non-raising error behavior on missing / corrupt stores & corrupt manifest
+    corrupt_sqlite = tmp_path / "corrupt.sqlite"
+    corrupt_sqlite.write_text("not a sqlite file", encoding="utf-8")
+    corrupt_manifest = tmp_path / "corrupt_manifest.json"
+    corrupt_manifest.write_text("{bad json", encoding="utf-8")
+
+    monkeypatch.setenv("RETRIEVAL_QDRANT_PATH", str(tmp_path / "missing_qdrant"))
+    monkeypatch.setenv("RETRIEVAL_FTS_SQLITE_PATH", str(corrupt_sqlite))
+    monkeypatch.setenv("RETRIEVAL_MANIFEST_PATH", str(corrupt_manifest))
+
+    err_doc = search_documents("EMP-001")
+    assert err_doc.tool == "search_documents"
+    assert err_doc.ok is False
+    assert err_doc.evidence == []
+    assert err_doc.error is not None
+
+    err_comms = search_comms("EMP-001")
+    assert err_comms.tool == "search_comms"
+    assert err_comms.ok is False
+    assert err_comms.evidence == []
+    assert err_comms.error is not None
+
+    assert get_source_catalog() == []
+
+
