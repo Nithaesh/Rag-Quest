@@ -1,0 +1,32 @@
+# Default LLM configuration for RagQuest.
+# Environment variables (and .env) take precedence over values in this file.
+
+primary_provider: gemini
+fallback_provider: groq
+
+providers:
+  gemini:
+    fast_model: gemini-2.5-flash
+    reasoning_model: gemini-2.5-pro
+  groq:
+    fast_model: llama-3.1-8b-instant
+    reasoning_model: llama-3.3-70b-versatile
+  ollama:
+    base_url: http://localhost:11434
+    fast_model: llama3.2
+    reasoning_model: qwen2.5:14b
+
+generation:
+  temperature: 0.0
+  timeout_seconds: 60
+
+retry:
+  max_retries: 2
+  min_wait_seconds: 1.0
+  max_wait_seconds: 8.0
+
+cache:
+  enabled: true
+  ttl_seconds: 3600
+  directory: .llm_cache
+  skip_sensitive: true
