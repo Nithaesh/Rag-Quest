@@ -50,6 +50,8 @@ class QAResponse(BaseModel):
     evidence: list[dict[str, Any]] = Field(default_factory=list)
     sources_used: list[str] = Field(default_factory=list)
     tools_executed: list[str] = Field(default_factory=list)
+    claims: list[dict[str, Any]] = Field(default_factory=list)
+    evidence_gaps: list[str] = Field(default_factory=list)
     status: QAStatus = "completed"
     warnings: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
@@ -71,6 +73,9 @@ class QAState(TypedDict, total=False):
     invalid_citations: list[str]
     revision_count: int
     sources_used: list[str]
+    claims: list[dict[str, Any]]
+    evidence_gaps: list[str]
+    grounded_answer: dict[str, Any]
     warnings: list[str]
     errors: list[str]
     status: QAStatus

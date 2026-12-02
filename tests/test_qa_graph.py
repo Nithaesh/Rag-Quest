@@ -84,7 +84,13 @@ def test_multi_source_qa_flow_preserves_evidence_and_citations() -> None:
         ]
     )
 
-    graph = create_qa_graph(mode="mock", fast_llm=fast_llm, reasoning_llm=reasoning_llm)
+    grounding_llm = _ScriptedChatModel(outputs=[json.dumps({"claims": []})])
+    graph = create_qa_graph(
+        mode="mock",
+        fast_llm=fast_llm,
+        reasoning_llm=reasoning_llm,
+        grounding_llm=grounding_llm,
+    )
     state = asyncio.run(
         graph.ainvoke({"question": "What happened with Northstar Media's marketing budget?"})
     )
@@ -113,7 +119,13 @@ def test_unsupported_question_skips_tools() -> None:
         ]
     )
     reasoning_llm = _ScriptedChatModel(outputs=["Should not be called"])
-    graph = create_qa_graph(mode="mock", fast_llm=fast_llm, reasoning_llm=reasoning_llm)
+    grounding_llm = _ScriptedChatModel(outputs=[json.dumps({"claims": []})])
+    graph = create_qa_graph(
+        mode="mock",
+        fast_llm=fast_llm,
+        reasoning_llm=reasoning_llm,
+        grounding_llm=grounding_llm,
+    )
 
     state = asyncio.run(graph.ainvoke({"question": "Hello, how are you?"}))
     resp = state["response"]
@@ -145,7 +157,13 @@ def test_citation_check_revises_once_and_strips_if_still_invalid() -> None:
         ]
     )
 
-    graph = create_qa_graph(mode="mock", fast_llm=fast_llm, reasoning_llm=reasoning_llm)
+    grounding_llm = _ScriptedChatModel(outputs=[json.dumps({"claims": []})])
+    graph = create_qa_graph(
+        mode="mock",
+        fast_llm=fast_llm,
+        reasoning_llm=reasoning_llm,
+        grounding_llm=grounding_llm,
+    )
     state = asyncio.run(graph.ainvoke({"question": "What is the Northstar budget?"}))
 
     assert reasoning_llm.calls == 2

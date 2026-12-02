@@ -116,10 +116,10 @@ def route_after_evidence(
 
 def route_after_citation_check(
     state: QAState,
-) -> Literal["synthesize_answer", "finalize"]:
+) -> Literal["synthesize_answer", "ground_claims"]:
     """Allow at most one controlled revision if unsupported citations were detected."""
     invalid = state.get("invalid_citations") or []
     revisions = state.get("revision_count", 0)
     if invalid and revisions < 1:
         return "synthesize_answer"
-    return "finalize"
+    return "ground_claims"

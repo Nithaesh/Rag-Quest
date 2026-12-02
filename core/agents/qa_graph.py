@@ -23,15 +23,17 @@ def create_qa_graph(
     registry: ToolRegistry | None = None,
     fast_llm: BaseChatModel | None = None,
     reasoning_llm: BaseChatModel | None = None,
+    grounding_llm: BaseChatModel | None = None,
     mode: ToolMode | str | None = None,
 ) -> Any:
-    """Construct and compile the Stage 3 LangGraph Q&A workflow.
+    """Construct and compile the Stage 3/5 LangGraph Q&A workflow.
 
     Args:
         registry: Optional preconfigured ``ToolRegistry``. Defaults to
             ``create_default_registry(mode=mode)`` (reading ``TOOL_MODE`` from env).
         fast_llm: Optional chat model for classification (defaults to ``get_llm("fast")``).
         reasoning_llm: Optional chat model for synthesis (defaults to ``get_llm("reasoning")``).
+        grounding_llm: Optional chat model for Stage 5 claim grounding.
         mode: Optional ``"mock"`` or ``"real"`` override when creating the default registry.
     """
     active_registry = registry or create_default_registry(mode=mode)
@@ -39,6 +41,7 @@ def create_qa_graph(
         active_registry,
         fast_llm=fast_llm,
         reasoning_llm=reasoning_llm,
+        grounding_llm=grounding_llm,
     )
 
     builder = StateGraph(QAState)
@@ -49,6 +52,7 @@ def create_qa_graph(
     builder.add_node("organize_evidence", nodes.organize_evidence)
     builder.add_node("synthesize_answer", nodes.synthesize_answer)
     builder.add_node("check_citations", nodes.check_citations)
+    builder.add_node("ground_claims", nodes.ground_claims)
     builder.add_node("handle_unsupported", nodes.handle_unsupported)
     builder.add_node("handle_insufficient_evidence", nodes.handle_insufficient_evidence)
     builder.add_node("finalize", nodes.finalize)
@@ -81,9 +85,14 @@ def create_qa_graph(
         route_after_citation_check,
         {
             "synthesize_answer": "synthesize_answer",
-            "finalize": "finalize",
+            "ground_claims": "ground_claims",
         },
     )
+    builder.add_edge("ground_claims", "finalize")
     builder.add_edge("finalize", END)
 
     return builder.compile()
+
+
+# Module-level compiled graph for LangGraph Studio / CLI discovery
+graph = create_qa_graph()

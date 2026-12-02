@@ -21,6 +21,7 @@ _QA_NODE_NAMES = {
     "organize_evidence",
     "synthesize_answer",
     "check_citations",
+    "ground_claims",
     "handle_unsupported",
     "handle_insufficient_evidence",
     "finalize",

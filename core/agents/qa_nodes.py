@@ -12,6 +12,7 @@ from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import ValidationError
 
+from core.agents.grounding.grounding_engine import GroundingEngine
 from core.agents.qa_router import select_tools_for_classification
 from core.agents.qa_state import QAResponse, QAState, QuestionClassification
 from core.agents.tool_errors import ToolError
@@ -87,10 +88,12 @@ class QANodeSuite:
         *,
         fast_llm: BaseChatModel | None = None,
         reasoning_llm: BaseChatModel | None = None,
+        grounding_llm: BaseChatModel | None = None,
     ) -> None:
         self.registry = registry
         self._fast_llm = fast_llm
         self._reasoning_llm = reasoning_llm
+        self._grounding_llm = grounding_llm
 
     def _get_fast_llm(self) -> BaseChatModel:
         if self._fast_llm is None:
@@ -101,6 +104,11 @@ class QANodeSuite:
         if self._reasoning_llm is None:
             self._reasoning_llm = get_llm(task="reasoning")
         return self._reasoning_llm
+
+    def _get_grounding_llm(self) -> BaseChatModel:
+        if self._grounding_llm is not None:
+            return self._grounding_llm
+        return self._get_reasoning_llm()
 
     async def classify_question(self, state: QAState) -> dict[str, Any]:
         """Node 1: Classify the user question into a category and source list."""
@@ -366,6 +374,31 @@ class QANodeSuite:
             "warnings": warnings,
         }
 
+    async def ground_claims(self, state: QAState) -> dict[str, Any]:
+        """Stage 5 node: Extract claims, match evidence, assess grounding, and build answer."""
+        if state.get("status") == "failed":
+            return {}
+
+        answer_text = state.get("answer") or state.get("draft_answer") or ""
+        evidence = state.get("evidence") or []
+        warnings = list(state.get("warnings") or [])
+
+        engine = GroundingEngine(llm=self._get_grounding_llm())
+        grounded = await engine.ground_answer(answer_text, evidence)
+
+        if not grounded.grounding_completed:
+            warnings.append(
+                f"Answer could not be fully grounded: {grounded.grounding_error or 'unknown error'}"
+            )
+
+        return {
+            "answer": grounded.final_answer,
+            "claims": [c.model_dump(mode="json") for c in grounded.claims],
+            "evidence_gaps": grounded.evidence_gaps,
+            "grounded_answer": grounded.model_dump(mode="json"),
+            "warnings": warnings,
+        }
+
     async def handle_unsupported(self, state: QAState) -> dict[str, Any]:
         """Controlled exit path for general or out-of-scope questions."""
         reasoning = (state.get("classification") or {}).get("reasoning", "")
@@ -430,6 +463,8 @@ class QANodeSuite:
             evidence=evidence,
             sources_used=state.get("sources_used") or [],
             tools_executed=[str(res.get("tool_name", "")) for res in tool_results],
+            claims=state.get("claims") or [],
+            evidence_gaps=state.get("evidence_gaps") or [],
             status=status,
             warnings=warnings,
             errors=errors,
