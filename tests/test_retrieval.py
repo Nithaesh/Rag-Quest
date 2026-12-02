@@ -1,19 +1,29 @@
-"""Unit tests for Developer A ingestion & retrieval modules (Cycle 1 & Cycle 2)."""
+"""Unit tests for Developer A ingestion & retrieval modules (Cycles 1-3)."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
+import sqlite3
+import uuid
+from collections.abc import Sequence
 from pathlib import Path
 
 import docx
 import pymupdf
 import pytest
+from qdrant_client import QdrantClient, models
 
 from core.ingest import (
     ChunkingError,
     DocxSection,
     EmailRecord,
+    Embedder,
+    EmbeddingError,
+    FTSIndexWriter,
+    ManifestStore,
+    SentenceTransformerEmbedder,
     SlackMessage,
     TextSection,
     UnsupportedFormatError,
@@ -21,9 +31,11 @@ from core.ingest import (
     chunk_emails,
     chunk_items,
     chunk_pdf_pages,
+    chunk_point_id,
     chunk_slack_messages,
     chunk_text_sections,
     count_tokens,
+    l2_normalize_vector,
     normalize_utc_timestamp,
     parse_docx,
     parse_email_attachments,
@@ -39,9 +51,12 @@ from core.ingest.exceptions import (
     DocumentParseError,
     IngestConfigurationError,
     IngestError,
+    ManifestError,
     SourceDetectionError,
 )
 from core.ingest.parse_pdf import parse_pdf, table_to_markdown
+from scripts.ingest_all import main as ingest_cli_main
+from scripts.ingest_all import run_ingestion
 
 
 def _write_sample_pdf(
@@ -912,3 +927,426 @@ def test_chunk_items_propagates_attachment_parent_metadata_and_validates_bounds(
 
     with pytest.raises(ChunkingError):
         split_text_with_overlap("hello world", chunk_size_tokens=0, chunk_overlap_tokens=0)
+
+
+class _FakeDeterministicEmbedder:
+    """Fast deterministic L2-normalized embedder for offline Cycle 3 tests."""
+
+    def __init__(self, dim: int = 16) -> None:
+        self.dim = dim
+        self.calls: list[list[str]] = []
+
+    def _encode_one(self, text: str) -> list[float]:
+        vec = [0.0] * self.dim
+        for idx, token in enumerate(text.lower().split()):
+            digest = hashlib.sha256(token.encode("utf-8")).digest()
+            bucket = int.from_bytes(digest[:2], "big") % self.dim
+            sign = 1.0 if digest[2] % 2 == 0 else -1.0
+            vec[bucket] += sign * (1.0 + (idx % 3) * 0.1)
+        if not any(vec):
+            vec[0] = 1.0
+        return l2_normalize_vector(vec)
+
+    def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
+        batch = list(texts)
+        self.calls.append(batch)
+        return [self._encode_one(text) for text in batch]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._encode_one(text)
+
+
+def test_sentence_transformer_embedder_lazy_loading_batching_and_errors() -> None:
+    load_count = 0
+    encode_batches: list[list[str]] = []
+
+    class _MockModel:
+        def encode(
+            self,
+            texts: Sequence[str],
+            *,
+            batch_size: int = 32,
+            normalize_embeddings: bool = False,
+            convert_to_numpy: bool = True,
+            show_progress_bar: bool = False,
+        ) -> list[list[float]]:
+            assert batch_size == 2
+            assert normalize_embeddings is True
+            assert convert_to_numpy is True
+            assert show_progress_bar is False
+            batch = list(texts)
+            encode_batches.append(batch)
+            return [[3.0, 4.0] for _ in batch]
+
+    def _loader(model_name: str) -> _MockModel:
+        nonlocal load_count
+        assert model_name == "BAAI/bge-small-en-v1.5"
+        load_count += 1
+        return _MockModel()
+
+    embedder = SentenceTransformerEmbedder(
+        model_name="BAAI/bge-small-en-v1.5",
+        batch_size=2,
+        model_loader=_loader,
+    )
+    assert isinstance(embedder, Embedder)
+    assert not embedder.is_loaded
+    assert load_count == 0
+    assert embedder.embed_texts([]) == []
+    assert not embedder.is_loaded
+
+    vectors = embedder.embed_texts(["a", "b", "c", "d", "e"])
+    assert embedder.is_loaded
+    assert load_count == 1
+    assert [len(b) for b in encode_batches] == [2, 2, 1]
+    assert len(vectors) == 5
+    for vec in vectors:
+        assert math.isclose(math.sqrt(sum(v * v for v in vec)), 1.0, rel_tol=1e-6)
+        assert math.isclose(vec[0], 0.6, rel_tol=1e-6)
+        assert math.isclose(vec[1], 0.8, rel_tol=1e-6)
+
+    q_vec = embedder.embed_query("search query")
+    assert load_count == 1
+    assert math.isclose(sum(v * v for v in q_vec), 1.0, rel_tol=1e-6)
+
+    # Load failure chains into EmbeddingError
+    failing_loader_embedder = SentenceTransformerEmbedder(
+        model_name="broken/model",
+        batch_size=4,
+        model_loader=lambda _: (_ for _ in ()).throw(RuntimeError("weights missing")),
+    )
+    with pytest.raises(EmbeddingError, match="Failed to load embedding model") as load_exc:
+        failing_loader_embedder.embed_texts(["hello"])
+    assert isinstance(load_exc.value, IngestError)
+    assert isinstance(load_exc.value.__cause__, RuntimeError)
+
+    # Encode failure chains into EmbeddingError
+    class _BrokenEncodeModel:
+        def encode(self, texts: Sequence[str], **kwargs: object) -> list[list[float]]:
+            raise ValueError("device oom")
+
+    failing_encode_embedder = SentenceTransformerEmbedder(
+        model_name="broken/encode",
+        batch_size=2,
+        model_loader=lambda _: _BrokenEncodeModel(),
+    )
+    with pytest.raises(EmbeddingError, match="Failed to encode batch") as enc_exc:
+        failing_encode_embedder.embed_query("boom")
+    assert isinstance(enc_exc.value.__cause__, ValueError)
+
+
+def test_manifest_store_atomic_updates_change_detection_and_catalog(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "store" / "manifest.json"
+    store = ManifestStore(manifest_path)
+
+    assert store.list_entries() == []
+    assert store.has_changed("docs/a.pdf", "hash1") is True
+
+    entry = store.record_update(
+        relative_path="docs/a.pdf",
+        sha256="hash1",
+        source_kind="pdf",
+        chunk_count=4,
+        size_bytes=512,
+    )
+    assert entry.ingested_at.endswith("Z")
+    assert manifest_path.exists()
+    assert not list(manifest_path.parent.glob("*.tmp"))
+
+    assert store.has_changed("docs/a.pdf", "hash1") is False
+    assert store.has_changed("docs/a.pdf", "hash2") is True
+
+    store.record_update(
+        relative_path="slack/messages.json",
+        sha256="hash-slack",
+        source_kind="slack",
+        chunk_count=3,
+        size_bytes=256,
+    )
+
+    reloaded = ManifestStore(manifest_path)
+    all_entries = reloaded.list_entries()
+    assert [item.relative_path for item in all_entries] == [
+        "docs/a.pdf",
+        "slack/messages.json",
+    ]
+    assert [item.relative_path for item in reloaded.list_entries(source_kind="pdf")] == [
+        "docs/a.pdf"
+    ]
+
+    corrupt_path = tmp_path / "corrupt_manifest.json"
+    corrupt_path.write_text("{not valid json", encoding="utf-8")
+    with pytest.raises(ManifestError, match="Invalid JSON"):
+        ManifestStore(corrupt_path)
+
+
+def _create_full_raw_corpus(raw_dir: Path) -> dict[str, Path]:
+    """Build temp PDF, DOCX, MD, TXT, emails.json, and Slack messages.json fixtures."""
+    docs_dir = raw_dir / "docs"
+    emails_dir = raw_dir / "emails"
+    slack_dir = raw_dir / "slack"
+    docs_dir.mkdir(parents=True)
+    emails_dir.mkdir(parents=True)
+    slack_dir.mkdir(parents=True)
+
+    pdf_path = _write_sample_pdf(
+        docs_dir / "quarterly.pdf",
+        ["UniquePdfToken Orion revenue rose 18 percent in Q1."],
+    )
+    docx_path = _write_sample_docx(docs_dir / "architecture.docx")
+
+    md_path = docs_dir / "runbook.md"
+    md_path.write_text(
+        "# Failover Procedure\nUniqueMdToken Execute database failover checklist.\n",
+        encoding="utf-8",
+    )
+
+    txt_path = docs_dir / "notes.txt"
+    txt_path.write_text(
+        "Incident Notes\n==============\nUniqueTxtAlpha Initial cache warm-up note.\n",
+        encoding="utf-8",
+    )
+
+    emails_path = emails_dir / "emails.json"
+    emails_path.write_text(
+        json.dumps(
+            [
+                {
+                    "email_id": "em-101",
+                    "sender": "alice@example.com",
+                    "recipients": ["bob@example.com"],
+                    "timestamp": "2026-04-10T09:30:00Z",
+                    "subject": "Vendor Audit",
+                    "body": "UniqueEmailToken Please verify vendor invoice #4421.",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    (slack_dir / "channels.json").write_text(
+        json.dumps([{"id": "C10", "name": "ops"}]),
+        encoding="utf-8",
+    )
+    (slack_dir / "users.json").write_text(
+        json.dumps([{"id": "U10", "real_name": "Carol Lee"}]),
+        encoding="utf-8",
+    )
+    slack_path = slack_dir / "messages.json"
+    slack_path.write_text(
+        json.dumps(
+            [
+                {
+                    "message_id": "slk-1",
+                    "channel": "C10",
+                    "user": "U10",
+                    "ts": "1775813400",
+                    "text": "UniqueSlackToken Deployed patch v2.4 to prod.",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    return {
+        "pdf": pdf_path,
+        "docx": docx_path,
+        "md": md_path,
+        "txt": txt_path,
+        "email": emails_path,
+        "slack": slack_path,
+    }
+
+
+def _write_temp_retrieval_yaml(tmp_path: Path) -> Path:
+    cfg_path = tmp_path / "retrieval.yaml"
+    store_dir = tmp_path / "store"
+    cfg_path.write_text(
+        "\n".join(
+            [
+                f'raw_data_dir: "{(tmp_path / "raw").as_posix()}"',
+                "embeddings:",
+                '  model_name: "BAAI/bge-small-en-v1.5"',
+                "  batch_size: 4",
+                "storage:",
+                f'  qdrant_path: "{(store_dir / "qdrant").as_posix()}"',
+                '  qdrant_collection: "chunks"',
+                f'  fts_sqlite_path: "{(store_dir / "fts.sqlite").as_posix()}"',
+                f'  manifest_path: "{(store_dir / "manifest.json").as_posix()}"',
+            ]
+        ),
+        encoding="utf-8",
+    )
+    return cfg_path
+
+
+def test_full_ingest_qdrant_fts5_and_incremental_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    raw_dir = tmp_path / "raw"
+    files = _create_full_raw_corpus(raw_dir)
+    cfg_path = _write_temp_retrieval_yaml(tmp_path)
+    settings = load_retrieval_settings(cfg_path, load_env_file=False)
+    fake_embedder = _FakeDeterministicEmbedder(dim=16)
+
+    # 1. Full initial ingest across PDF, DOCX, MD, TXT, emails.json, Slack messages.json
+    summary1 = run_ingestion(
+        raw_dir=raw_dir,
+        config_path=cfg_path,
+        settings=settings,
+        embedder=fake_embedder,
+    )
+    assert summary1.failed_files == 0
+    assert summary1.indexed_files == 6
+    assert summary1.skipped_unchanged == 0
+    assert summary1.skipped_other == 2  # channels.json & users.json
+    assert summary1.total_chunks_indexed >= 8
+    assert len(fake_embedder.calls) > 0
+
+    # Verify Qdrant payloads exclude raw text and use deterministic UUID5 point IDs + Cosine
+    qdrant_dir = settings.resolve_path(settings.qdrant_path)
+    fts_path = settings.resolve_path(settings.fts_sqlite_path)
+    manifest_path = settings.resolve_path(settings.manifest_path)
+
+    client = QdrantClient(path=str(qdrant_dir))
+    try:
+        info = client.get_collection(settings.qdrant_collection)
+        assert info.config.params.vectors.distance == models.Distance.COSINE
+        assert info.config.params.vectors.size == 16
+
+        points, _ = client.scroll(
+            collection_name=settings.qdrant_collection,
+            limit=100,
+            with_payload=True,
+            with_vectors=False,
+        )
+    finally:
+        client.close()
+
+    assert len(points) == summary1.total_chunks_indexed
+    seen_types: set[str] = set()
+    chunk_ids_from_qdrant: list[str] = []
+
+    with FTSIndexWriter(fts_path) as fts:
+        assert fts.count() == len(points)
+        for point in points:
+            payload = point.payload or {}
+            chunk_id = payload["chunk_id"]
+            chunk_ids_from_qdrant.append(chunk_id)
+            assert str(point.id) == chunk_point_id(chunk_id)
+            assert uuid.UUID(str(point.id)).version == 5
+            assert "text" not in payload
+            assert "raw_text" not in payload
+            assert "body" not in payload
+            assert "source_type" in payload
+            assert "source_id" in payload
+            assert "source_ref" in payload
+            assert "locator" in payload
+            seen_types.add(str(payload["source_type"]))
+
+            record = fts.get_chunk(chunk_id)
+            assert record is not None
+            assert record.text.strip() != ""
+            assert record.text not in json.dumps(payload)
+            assert record.source_type == payload["source_type"]
+            assert record.source_ref == payload["source_ref"]
+            assert record.locator == payload["locator"]
+            assert record.metadata["source_id"] == payload["source_id"]
+
+        batch_records = fts.get_chunks_by_ids(chunk_ids_from_qdrant)
+        assert len(batch_records) == len(points)
+
+    assert seen_types == {"PDF", "DOCX", "MARKDOWN", "TEXT", "EMAIL", "SLACK"}
+
+    # Verify FTS5 schema & MATCH query behavior
+    conn = sqlite3.connect(str(fts_path))
+    try:
+        schema_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chunks_fts'"
+        ).fetchone()
+        assert schema_row is not None
+        assert "chunk_id UNINDEXED" in schema_row[0]
+
+        match_rows = conn.execute(
+            "SELECT chunk_id, source_type, source_ref, locator, timestamp, metadata "
+            "FROM chunks_fts WHERE chunks_fts MATCH ?",
+            ("UniqueEmailToken",),
+        ).fetchall()
+        assert len(match_rows) == 1
+        assert match_rows[0][1] == "EMAIL"
+        assert match_rows[0][2] == "em-101"
+        assert json.loads(match_rows[0][5])["sender"] == "alice@example.com"
+    finally:
+        conn.close()
+
+    # 2. Second run with unchanged files must skip all 6 sources without calling embedder
+    fake_embedder.calls.clear()
+    summary2 = run_ingestion(
+        raw_dir=raw_dir,
+        config_path=cfg_path,
+        settings=settings,
+        embedder=fake_embedder,
+    )
+    assert summary2.indexed_files == 0
+    assert summary2.skipped_unchanged == 6
+    assert summary2.failed_files == 0
+    assert fake_embedder.calls == []
+
+    # 3. Modify one file -> stale chunks deleted and updated chunks indexed cleanly
+    files["txt"].write_text(
+        "Updated Notes\n=============\nUniqueTxtBeta Replaced previous note content.\n",
+        encoding="utf-8",
+    )
+    fake_embedder.calls.clear()
+    summary3 = run_ingestion(
+        raw_dir=raw_dir,
+        config_path=cfg_path,
+        settings=settings,
+        embedder=fake_embedder,
+    )
+    assert summary3.indexed_files == 1
+    assert summary3.skipped_unchanged == 5
+    assert summary3.failed_files == 0
+    assert len(fake_embedder.calls) == 1
+
+    conn = sqlite3.connect(str(fts_path))
+    try:
+        old_hits = conn.execute(
+            "SELECT chunk_id FROM chunks_fts WHERE chunks_fts MATCH ?",
+            ("UniqueTxtAlpha",),
+        ).fetchall()
+        new_hits = conn.execute(
+            "SELECT chunk_id, locator FROM chunks_fts WHERE chunks_fts MATCH ?",
+            ("UniqueTxtBeta",),
+        ).fetchall()
+        assert old_hits == []
+        assert len(new_hits) == 1
+        assert new_hits[0][1] == "Updated Notes"
+    finally:
+        conn.close()
+
+    manifest_entries = ManifestStore(manifest_path).list_entries()
+    assert len(manifest_entries) == 6
+    notes_entry = ManifestStore(manifest_path).get("docs/notes.txt")
+    assert notes_entry is not None
+    assert notes_entry.sha256 == hashlib.sha256(files["txt"].read_bytes()).hexdigest()
+
+    # 4. CLI entrypoint with --force re-indexes all 6 sources idempotently
+    monkeypatch.setattr(
+        "scripts.ingest_all.SentenceTransformerEmbedder",
+        lambda settings=None: _FakeDeterministicEmbedder(dim=16),
+    )
+    exit_code = ingest_cli_main(
+        ["--raw-dir", str(raw_dir), "--config", str(cfg_path), "--force"]
+    )
+    assert exit_code == 0
+    captured = capsys.readouterr().out
+    assert "RagQuest Ingestion Summary" in captured
+    assert "Indexed=6" in captured
+    assert "docs/notes.txt" in captured
+
+    with FTSIndexWriter(fts_path) as fts_after:
+        assert fts_after.count() == len(points)
+

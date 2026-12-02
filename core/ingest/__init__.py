@@ -1,4 +1,4 @@
-"""Public exports for RagQuest document ingestion (Cycle 1 & Cycle 2)."""
+"""Public exports for RagQuest document ingestion (Cycles 1-3)."""
 
 from core.ingest.chunk import (
     Chunk,
@@ -14,6 +14,7 @@ from core.ingest.chunk import (
 )
 from core.ingest.config import DEFAULT_CONFIG_PATH, RetrievalSettings, load_retrieval_settings
 from core.ingest.detect import DetectedSource, SourceType, classify_source_type, detect_sources
+from core.ingest.embed import Embedder, SentenceTransformerEmbedder, l2_normalize_vector
 from core.ingest.exceptions import (
     ChunkingError,
     DocumentParseError,
@@ -25,6 +26,15 @@ from core.ingest.exceptions import (
     SourceDetectionError,
     UnsupportedFormatError,
 )
+from core.ingest.index import (
+    FTSChunkRecord,
+    FTSIndexWriter,
+    HybridIndexer,
+    QdrantIndexWriter,
+    build_qdrant_payload,
+    chunk_point_id,
+)
+from core.ingest.manifest import ManifestEntry, ManifestStore
 from core.ingest.parse_docx import DocxSection, parse_docx
 from core.ingest.parse_pdf import PDFPage, parse_pdf, table_to_markdown
 from core.ingest.parse_text import (
@@ -49,28 +59,39 @@ __all__ = [
     "DocumentParseError",
     "DocxSection",
     "EmailRecord",
+    "Embedder",
     "EmbeddingError",
+    "FTSChunkRecord",
+    "FTSIndexWriter",
+    "HybridIndexer",
     "IndexingError",
     "IngestConfigurationError",
     "IngestError",
+    "ManifestEntry",
     "ManifestError",
+    "ManifestStore",
     "PDFPage",
     "ParsedItem",
+    "QdrantIndexWriter",
     "RetrievalSettings",
+    "SentenceTransformerEmbedder",
     "SlackMessage",
     "SourceDetectionError",
     "SourceType",
     "TextSection",
     "UnsupportedFormatError",
+    "build_qdrant_payload",
     "chunk_docx_sections",
     "chunk_emails",
     "chunk_items",
     "chunk_pdf_pages",
+    "chunk_point_id",
     "chunk_slack_messages",
     "chunk_text_sections",
     "classify_source_type",
     "count_tokens",
     "detect_sources",
+    "l2_normalize_vector",
     "load_retrieval_settings",
     "normalize_utc_timestamp",
     "parse_attachment_file",
