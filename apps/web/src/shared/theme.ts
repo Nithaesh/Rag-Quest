@@ -1,13 +1,20 @@
 import { useEffect, useState } from "react";
 
-export type ThemeMode = "light" | "dark";
+export type ThemeMode = "dark" | "slate" | "light";
 
 const STORAGE_KEY = "mwi_theme";
+const THEME_ORDER: ThemeMode[] = ["dark", "slate", "light"];
+
+export const THEME_LABELS: Record<ThemeMode, string> = {
+  dark: "Sage",
+  slate: "Archive",
+  light: "Paper",
+};
 
 export function getInitialTheme(): ThemeMode {
   if (typeof window === "undefined") return "dark";
   const stored = window.localStorage.getItem(STORAGE_KEY);
-  if (stored === "light" || stored === "dark") return stored;
+  if (stored === "light" || stored === "dark" || stored === "slate") return stored;
   return "dark";
 }
 
@@ -24,7 +31,11 @@ export function useTheme(): [ThemeMode, () => void] {
     applyTheme(theme);
   }, [theme]);
 
-  const toggle = () => setTheme((prev) => (prev === "light" ? "dark" : "light"));
+  const toggle = () =>
+    setTheme((prev) => {
+      const idx = THEME_ORDER.indexOf(prev);
+      return THEME_ORDER[(idx + 1) % THEME_ORDER.length];
+    });
   return [theme, toggle];
 }
 

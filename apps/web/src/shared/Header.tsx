@@ -1,6 +1,6 @@
 import { useNavigate } from "react-router";
 import { IconGear } from "./Icons";
-import { useTheme, withViewTransition } from "./theme";
+import { THEME_LABELS, useTheme, withViewTransition } from "./theme";
 
 export function Header() {
   const navigate = useNavigate();
@@ -54,11 +54,17 @@ export function Header() {
         <button
           type="button"
           onClick={toggleTheme}
-          aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
-          className="bg-transparent border-0 p-0 cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center"
-          style={{ color: "var(--ink)", fontSize: "16px" }}
+          aria-label={`Current theme: ${THEME_LABELS[theme]}. Click to switch theme`}
+          className="px-3 py-1.5 cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 text-xs"
+          style={{
+            backgroundColor: "var(--surface)",
+            border: "1px solid var(--hairline)",
+            borderRadius: "var(--radius-pill)",
+            color: "var(--ink)",
+          }}
         >
-          ◐
+          <span aria-hidden="true">◐</span>
+          <span>{THEME_LABELS[theme]}</span>
         </button>
       </div>
     </header>

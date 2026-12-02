@@ -32,7 +32,9 @@ from core.agents.tool_models import (
 from core.agents.tool_registry import (
     ToolRegistry,
     create_default_registry,
+    create_integrated_registry,
     normalize_tool_result,
+    register_developer_a_tools,
     resolve_tool_mode,
 )
 
@@ -66,7 +68,9 @@ __all__ = [
     "UnknownToolError",
     "VerifyClaimsInput",
     "create_default_registry",
+    "create_integrated_registry",
     "create_qa_graph",
     "normalize_tool_result",
+    "register_developer_a_tools",
     "resolve_tool_mode",
 ]

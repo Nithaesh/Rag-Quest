@@ -1,4 +1,4 @@
-"""FastAPI application entrypoint and lifecycle management for Stage 4."""
+"""FastAPI application entrypoint and lifecycle management."""
 
 from __future__ import annotations
 
@@ -12,8 +12,10 @@ from fastapi.responses import JSONResponse
 
 from apps.api.dependencies import ApiSettings
 from apps.api.routes.chat import router as chat_router
+from apps.api.routes.investigate import router as investigate_router
+from core.agents.investigation.graph import build_investigation_graph
 from core.agents.qa_graph import create_qa_graph
-from core.agents.tool_registry import create_default_registry
+from core.agents.tool_registry import create_integrated_registry
 
 logger = logging.getLogger(__name__)
 
@@ -22,24 +24,29 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Initialize and tear down application-scoped registry and LangGraph instances."""
     settings = getattr(app.state, "settings", None) or ApiSettings()
-    registry = create_default_registry()
+    registry = create_integrated_registry()
     qa_graph = create_qa_graph(registry=registry)
+    investigation_graph = build_investigation_graph(registry=registry)
 
     app.state.settings = settings
     app.state.registry = registry
     app.state.qa_graph = qa_graph
+    app.state.investigation_graph = investigation_graph
+    app.state.evidence_cache = {}
+    app.state.investigations = {}
 
     logger.info("RagQuest API started | tool_mode=%s", registry.mode)
     try:
         yield
     finally:
         app.state.qa_graph = None
+        app.state.investigation_graph = None
         app.state.registry = None
         logger.info("RagQuest API stopped.")
 
 
 def create_app(settings: ApiSettings | None = None) -> FastAPI:
-    """Create and configure the Stage 4 FastAPI application."""
+    """Create and configure the RagQuest FastAPI application."""
     cfg = settings or ApiSettings()
     app = FastAPI(
         title=cfg.api_title,
@@ -65,6 +72,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         )
 
     app.include_router(chat_router)
+    app.include_router(investigate_router)
     return app
 
 

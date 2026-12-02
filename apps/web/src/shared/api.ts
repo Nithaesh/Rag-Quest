@@ -23,9 +23,9 @@ export function isMockMode(search?: string): boolean {
   if (typeof window === "undefined") return true;
   const query = search ?? window.location.search;
   const params = new URLSearchParams(query);
-  if (params.get("mock") === "0") return false;
   if (params.get("mock") === "1") return true;
-  return !API_BASE;
+  if (params.get("mock") === "0") return false;
+  return import.meta.env.VITE_MOCK_MODE === "true";
 }
 
 export function detectSourceTypeFromFilename(filename: string): SourceType {
@@ -68,12 +68,34 @@ export async function postChat(
   if (!res.ok) {
     throw new Error(`Chat request failed (${res.status})`);
   }
-  return (await res.json()) as AnswerResponse;
+  const raw = (await res.json()) as Record<string, unknown>;
+  const rawEvidence = (raw.evidence as Record<string, unknown>[] | undefined) ?? [];
+  const mappedEvidence: Evidence[] = rawEvidence.map((ev) => ({
+    evidence_id: String(ev.evidence_id ?? ""),
+    source_type: (String(ev.source_type ?? "DOC").toUpperCase() as SourceType),
+    source_ref: String(ev.source_ref ?? ev.source_id ?? ""),
+    locator: String(ev.locator ?? ""),
+    citation: String(ev.citation ?? ""),
+    text: String(ev.text ?? ev.content ?? ""),
+    timestamp: ev.timestamp ? String(ev.timestamp) : undefined,
+    entities: Array.isArray(ev.entities) ? ev.entities.map(String) : [],
+    score: Number(ev.score ?? 0),
+    metadata: (ev.metadata as Record<string, unknown>) ?? {},
+  }));
+
+  return {
+    answer_markdown: String(raw.answer ?? raw.answer_markdown ?? ""),
+    claims: [],
+    evidence: mappedEvidence,
+    gaps: Array.isArray(raw.evidence_gaps) ? raw.evidence_gaps.map(String) : [],
+    confidence: String(raw.status ?? "completed"),
+  };
 }
 
 export async function postInvestigate(
   question: string,
   mock = isMockMode(),
+  depth = 3,
 ): Promise<{ run_id: string }> {
   if (mock) {
     return { run_id: fixtureData.run_id };
@@ -82,7 +104,7 @@ export async function postInvestigate(
   const res = await fetch(`${API_BASE}/api/investigate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, depth }),
   });
   if (!res.ok) {
     throw new Error(`Investigation start failed (${res.status})`);

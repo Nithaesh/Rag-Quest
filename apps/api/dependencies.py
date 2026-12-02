@@ -11,7 +11,7 @@ from core.agents.tool_registry import ToolRegistry
 
 
 class ApiSettings(BaseSettings):
-    """Configuration for the Stage 4 FastAPI backend."""
+    """Configuration for the Stage 4+ FastAPI backend."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -22,7 +22,9 @@ class ApiSettings(BaseSettings):
 
     api_title: str = "RagQuest API"
     api_version: str = "0.1.0"
-    api_cors_origins: str = "http://localhost:3000,http://localhost:5173"
+    api_cors_origins: str = (
+        "http://localhost:3000,http://localhost:5173,http://127.0.0.1:5173"
+    )
 
     def cors_origin_list(self) -> list[str]:
         """Parse comma-separated CORS origins cleanly."""
@@ -49,7 +51,7 @@ def get_tool_registry(request: Request) -> ToolRegistry:
 
 
 def get_qa_graph(request: Request) -> Any:
-    """Return the compiled Stage 3 LangGraph Q&A workflow stored on ``app.state``."""
+    """Return the compiled Stage 3/5 LangGraph Q&A workflow stored on ``app.state``."""
     graph = getattr(request.app.state, "qa_graph", None)
     if graph is None:
         raise HTTPException(
@@ -57,3 +59,32 @@ def get_qa_graph(request: Request) -> Any:
             detail="Q&A workflow is not initialized.",
         )
     return graph
+
+
+def get_investigation_graph(request: Request) -> Any:
+    """Return the compiled Stage 6 LangGraph investigation workflow stored on ``app.state``."""
+    graph = getattr(request.app.state, "investigation_graph", None)
+    if graph is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Investigation workflow is not initialized.",
+        )
+    return graph
+
+
+def get_evidence_cache(request: Request) -> dict[str, dict[str, Any]]:
+    """Return the request-accessible evidence lookup map stored on ``app.state``."""
+    cache = getattr(request.app.state, "evidence_cache", None)
+    if cache is None:
+        cache = {}
+        request.app.state.evidence_cache = cache
+    return cache
+
+
+def get_investigations_store(request: Request) -> dict[str, dict[str, Any]]:
+    """Return the in-memory investigation run store on ``app.state``."""
+    store = getattr(request.app.state, "investigations", None)
+    if store is None:
+        store = {}
+        request.app.state.investigations = store
+    return store

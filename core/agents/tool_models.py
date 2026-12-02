@@ -5,21 +5,44 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ToolMode = Literal["mock", "real"]
 ToolOwner = Literal["developer-a", "developer-b", "developer-c"]
 
 
 class Evidence(BaseModel):
-    """Standardized supporting evidence item returned by investigation tools."""
+    """Standardized supporting evidence item returned by investigation tools.
+
+    Supports both ``source_id``/``content`` and Developer A / frontend
+    ``source_ref``/``text``/``locator`` fields seamlessly.
+    """
 
     evidence_id: str = Field(..., min_length=1)
     source_type: str = Field(..., min_length=1)
-    source_id: str = Field(..., min_length=1)
-    content: str
+    source_id: str = ""
+    source_ref: str = ""
+    locator: str = ""
+    content: str = ""
+    text: str = ""
     citation: str = Field(..., min_length=1)
+    timestamp: str | None = None
+    entities: list[str] = Field(default_factory=list)
+    score: float = 0.0
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _sync_alias_fields(self) -> Evidence:
+        if not self.source_id and self.source_ref:
+            self.source_id = self.source_ref
+        elif not self.source_ref and self.source_id:
+            self.source_ref = self.source_id
+
+        if not self.content and self.text:
+            self.content = self.text
+        elif not self.text and self.content:
+            self.text = self.content
+        return self
 
 
 class ToolResult(BaseModel):

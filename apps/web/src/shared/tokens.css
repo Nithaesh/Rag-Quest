@@ -71,6 +71,32 @@
   color-scheme: light;
 }
 
+[data-theme="slate"] {
+  /* Midnight Archive — deep forensic slate with warm brass accent */
+  --paper: #121821;
+  --paper-deep: #0B1017;
+  --surface: #18202B;
+  --surface-raised: #202A38;
+  --surface-badge: #273344;
+  --ink: #EAEFF5;
+  --muted: #8F9DB0;
+  --hairline: rgba(234, 239, 245, 0.11);
+  --hairline-strong: rgba(234, 239, 245, 0.30);
+
+  --sage-mint: #D4B475;
+  --sage-mint-ink: #14181F;
+  --sage-olive: #495A70;
+  --amber-outline: #D99B4E;
+
+  --doc: #78A2D4;
+  --sql: #49B8B0;
+  --log: #E0AC52;
+  --email: #B58CC9;
+  --slack: #79B87A;
+
+  color-scheme: dark;
+}
+
 *,
 *::before,
 *::after {

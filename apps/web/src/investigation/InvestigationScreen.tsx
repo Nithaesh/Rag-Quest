@@ -5,23 +5,34 @@ import fixtureData from "../fixtures/trace.json";
 import {
   getEvidence,
   isMockMode,
+  postChat,
   postInvestigate,
   streamInvestigation,
 } from "../shared/api";
 import type { ParsedCitation } from "../shared/CitationChip";
 import { useInvestigatorStore } from "../shared/store";
 import { withViewTransition } from "../shared/theme";
-import type { SourceType, TraceEvent } from "../shared/types";
+import type { InvestigationReport, SourceType, TraceEvent } from "../shared/types";
 import { AnswerPane } from "./AnswerPane";
 import { TraceNodeItem, TraceRail } from "./TraceRail";
+
+function inferSourceTypeFromTool(toolName: string, payload: Record<string, unknown>): SourceType {
+  if (payload.source_type) {
+    return String(payload.source_type).toUpperCase() as SourceType;
+  }
+  if (toolName === "query_sql" || toolName === "run_validated_sql") return "SQL";
+  if (toolName === "search_logs") return "LOG";
+  if (toolName === "search_comms") return "EMAIL";
+  return "DOC";
+}
 
 function buildTraceNodes(events: TraceEvent[]): TraceNodeItem[] {
   const byStep = new Map<string, TraceNodeItem>();
 
   for (const ev of events) {
     if (ev.kind !== "tool_call" && ev.kind !== "tool_result") continue;
-    const sourceType = (ev.payload.source_type as SourceType) || "DOC";
     const toolName = String(ev.payload.tool || "tool");
+    const sourceType = inferSourceTypeFromTool(toolName, ev.payload);
     const detail = String(ev.payload.sql || ev.payload.query || "");
     const existing = byStep.get(ev.step);
 
@@ -49,6 +60,8 @@ function buildTraceNodes(events: TraceEvent[]): TraceNodeItem[] {
 export function InvestigationScreen() {
   const [params] = useSearchParams();
   const question = params.get("q") || fixtureData.question;
+  const mode = params.get("mode") || "investigate";
+  const depth = Number(params.get("depth") || 3);
   const mock = isMockMode(params.toString() ? `?${params.toString()}` : undefined);
 
   const {
@@ -75,7 +88,27 @@ export function InvestigationScreen() {
 
     void (async () => {
       try {
-        const { run_id } = await postInvestigate(question, mock);
+        if (mode === "ask") {
+          const answer = await postChat(question, mock);
+          if (!active) return;
+          const qaReport: InvestigationReport = {
+            title: question,
+            summary: answer.answer_markdown,
+            hypotheses: [],
+            ranked_root_causes: [],
+            recommendations: [],
+            timeline: [],
+            contradictions: [],
+            gaps: answer.gaps,
+            evidence: answer.evidence,
+            report_markdown: answer.answer_markdown,
+          };
+          setReport(qaReport);
+          setStreaming(false);
+          return;
+        }
+
+        const { run_id } = await postInvestigate(question, mock, depth);
         if (!active) return;
 
         cleanup = streamInvestigation(
@@ -93,11 +126,10 @@ export function InvestigationScreen() {
           },
           mock,
         );
-      } catch {
+      } catch (err) {
         if (!active) return;
-        setStreamError(
-          "The database query failed: the table name wasn't found. Try rephrasing, or check Sources.",
-        );
+        const msg = err instanceof Error ? err.message : "Investigation request failed.";
+        setStreamError(msg);
         setStreaming(false);
       }
     })();
@@ -108,6 +140,8 @@ export function InvestigationScreen() {
     };
   }, [
     question,
+    mode,
+    depth,
     mock,
     resetRun,
     appendTraceEvent,

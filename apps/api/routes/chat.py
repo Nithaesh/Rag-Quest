@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from apps.api.dependencies import (
     ApiSettings,
     get_api_settings,
+    get_evidence_cache,
     get_qa_graph,
     get_tool_registry,
 )
@@ -47,6 +48,7 @@ async def health_check(
 async def chat(
     payload: ChatRequest,
     qa_graph: Any = Depends(get_qa_graph),  # noqa: B008
+    evidence_cache: dict[str, dict[str, Any]] = Depends(get_evidence_cache),  # noqa: B008
 ) -> ChatResponse:
     """Execute the Stage 3 LangGraph Q&A workflow and return the structured answer."""
     conversation_id = payload.conversation_id or str(uuid4())
@@ -81,11 +83,16 @@ async def chat(
             detail="Internal server error.",
         ) from exc
 
-    return build_chat_response(
+    response = build_chat_response(
         conversation_id=conversation_id,
         question=payload.question,
         graph_state=graph_state,
     )
+    for ev in response.evidence:
+        eid = str(ev.get("evidence_id", ""))
+        if eid:
+            evidence_cache[eid] = ev
+    return response
 
 
 @router.post("/api/chat/stream", tags=["chat"])

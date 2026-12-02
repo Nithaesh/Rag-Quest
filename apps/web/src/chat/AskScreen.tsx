@@ -90,9 +90,11 @@ export function AskScreen() {
 
   const launchInvestigation = (queryText: string) => {
     const mode = investigateMode ? "investigate" : "ask";
+    const currentParams = new URLSearchParams(window.location.search);
+    const mockSuffix = currentParams.get("mock") === "1" ? "&mock=1" : "";
     withViewTransition(() =>
       navigate(
-        `/investigate?q=${encodeURIComponent(queryText)}&mode=${mode}&depth=${depth}&mock=1`,
+        `/investigate?q=${encodeURIComponent(queryText)}&mode=${mode}&depth=${depth}${mockSuffix}`,
       ),
     );
   };

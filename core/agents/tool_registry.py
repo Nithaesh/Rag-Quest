@@ -80,24 +80,46 @@ def normalize_tool_result(
     """Normalize a tool's return value into the shared ``ToolResult`` contract."""
     if isinstance(raw, ToolResult):
         result = raw
-    elif isinstance(raw, dict) and "success" in raw:
+    elif isinstance(raw, list) and tool_name == "get_source_catalog":
+        result = ToolResult(
+            success=True,
+            tool_name=tool_name,
+            data={"sources": raw, "total_sources": len(raw)},
+            evidence=[],
+        )
+    elif isinstance(raw, dict) and ("success" in raw or "ok" in raw):
+        payload = dict(raw)
+        if "success" not in payload and "ok" in payload:
+            payload["success"] = bool(payload.pop("ok"))
+        if "tool_name" not in payload and "tool" in payload:
+            payload["tool_name"] = str(payload.pop("tool"))
         try:
-            result = ToolResult.model_validate(raw)
+            result = ToolResult.model_validate(payload)
         except ValidationError as exc:
             raise InvalidToolResultError(
                 f"Tool '{tool_name}' returned an invalid ToolResult dict: {exc}",
                 tool_name=tool_name,
             ) from exc
-    elif isinstance(raw, BaseModel) and hasattr(raw, "success"):
+    elif isinstance(raw, BaseModel) and (hasattr(raw, "success") or hasattr(raw, "ok")):
         try:
             raw_evidence = [
                 Evidence.model_validate(item, from_attributes=True)
                 for item in getattr(raw, "evidence", [])
             ]
+            is_ok = (
+                bool(raw.success)
+                if hasattr(raw, "success")
+                else bool(raw.ok)
+            )
+            resolved_name = (
+                getattr(raw, "tool_name", None)
+                or getattr(raw, "tool", None)
+                or tool_name
+            )
             result = ToolResult(
-                success=bool(raw.success),
-                tool_name=str(getattr(raw, "tool_name", "") or tool_name),
-                data=getattr(raw, "data", {}),
+                success=is_ok,
+                tool_name=str(resolved_name),
+                data=getattr(raw, "data", {}) or {},
                 evidence=raw_evidence,
                 error=getattr(raw, "error", None),
                 metadata=dict(getattr(raw, "metadata", {}) or {}),
@@ -530,4 +552,36 @@ def create_default_registry(
         mock_function=mock_verify_claims,
     )
 
+    return registry
+
+
+def register_developer_a_tools(registry: ToolRegistry) -> list[str]:
+    """Attach Developer A's real retrieval implementations to ``registry``.
+
+    Preserves Developer A's behavior, evidence IDs, and citations without
+    modifying mock functions or silently falling back to mocks in real mode.
+    """
+    from core.retrieval.tools import get_source_catalog, search_comms, search_documents
+
+    attached: list[str] = []
+    for name, fn in (
+        ("search_documents", search_documents),
+        ("search_comms", search_comms),
+        ("get_source_catalog", get_source_catalog),
+    ):
+        existing = registry.get(name)
+        if existing.real_fn is None:
+            registry.register_real(name, fn)
+            attached.append(name)
+    return attached
+
+
+def create_integrated_registry(
+    mode: ToolMode | str | None = None,
+    *,
+    load_env: bool = True,
+) -> ToolRegistry:
+    """Create a ``ToolRegistry`` with mocks plus Developer A's real retrieval tools."""
+    registry = create_default_registry(mode=mode, load_env=load_env)
+    register_developer_a_tools(registry)
     return registry
