@@ -1,0 +1,476 @@
+"""Provider-independent LLM factory with retries, fallback, and caching."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from langchain_core.callbacks import (
+    AsyncCallbackManagerForLLMRun,
+    CallbackManagerForLLMRun,
+)
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.runnables import Runnable
+from langchain_core.tools import BaseTool
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_groq import ChatGroq
+from langchain_ollama import ChatOllama
+from pydantic import ConfigDict
+from tenacity import (
+    AsyncRetrying,
+    RetryCallState,
+    Retrying,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_exponential_jitter,
+)
+
+from core.llm.cache import LLMResponseCache
+from core.llm.config import LLMSettings, ProviderName, TaskType, load_llm_settings
+from core.llm.exceptions import (
+    LLMConfigurationError,
+    LLMProviderExhaustedError,
+    classify_provider_error,
+    is_retryable_error,
+    should_fallback_on_error,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ProviderCandidate:
+    """A concrete configured LangChain chat model in the fallback chain."""
+
+    provider: ProviderName
+    model_name: str
+    model: BaseChatModel
+
+
+ProviderBuilder = Callable[[str, LLMSettings, float], BaseChatModel]
+
+
+def _build_gemini(model_name: str, settings: LLMSettings, temperature: float) -> BaseChatModel:
+    return ChatGoogleGenerativeAI(
+        model=model_name,
+        google_api_key=settings.get_api_key("gemini"),
+        temperature=temperature,
+        timeout=settings.llm_timeout_seconds,
+        max_retries=0,
+        cache=False,
+    )
+
+
+def _build_groq(model_name: str, settings: LLMSettings, temperature: float) -> BaseChatModel:
+    return ChatGroq(
+        model_name=model_name,
+        groq_api_key=settings.get_api_key("groq"),
+        temperature=temperature,
+        request_timeout=settings.llm_timeout_seconds,
+        max_retries=0,
+        cache=False,
+    )
+
+
+def _build_ollama(model_name: str, settings: LLMSettings, temperature: float) -> BaseChatModel:
+    return ChatOllama(
+        model=model_name,
+        base_url=settings.ollama_base_url,
+        temperature=temperature,
+        validate_model_on_init=False,
+        cache=False,
+    )
+
+
+_PROVIDER_BUILDERS: dict[ProviderName, ProviderBuilder] = {
+    "gemini": _build_gemini,
+    "groq": _build_groq,
+    "ollama": _build_ollama,
+}
+
+
+def _log_retry_attempt(provider: str, model_name: str) -> Callable[[RetryCallState], None]:
+    def _before_sleep(retry_state: RetryCallState) -> None:
+        exc = retry_state.outcome.exception() if retry_state.outcome else None
+        wait_s = retry_state.next_action.sleep if retry_state.next_action else 0.0
+        logger.warning(
+            "Transient LLM error on provider '%s' (model '%s'); retrying attempt %d in %.2fs: %s",
+            provider,
+            model_name,
+            retry_state.attempt_number + 1,
+            wait_s,
+            exc,
+        )
+
+    return _before_sleep
+
+
+class ResilientChatModel(BaseChatModel):
+    """LangChain-compatible chat model with Tenacity retries, fallback, and DiskCache."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    task: TaskType
+    temperature: float
+    candidates: list[ProviderCandidate]
+    max_retries: int = 2
+    retry_min_wait: float = 1.0
+    retry_max_wait: float = 8.0
+    response_cache: LLMResponseCache | None = None
+    bound_tools_args: dict[str, Any] | None = None
+
+    @property
+    def _llm_type(self) -> str:
+        return "resilient-chat-model"
+
+    @property
+    def _identifying_params(self) -> dict[str, Any]:
+        return {
+            "task": self.task,
+            "temperature": self.temperature,
+            "providers": [(c.provider, c.model_name) for c in self.candidates],
+        }
+
+    @property
+    def provider_chain(self) -> list[tuple[ProviderName, str]]:
+        """Ordered list of (provider, model_name) pairs configured for this instance."""
+        return [(c.provider, c.model_name) for c in self.candidates]
+
+    def bind_tools(
+        self,
+        tools: Sequence[dict[str, Any] | type | Callable[..., Any] | BaseTool],
+        *,
+        tool_choice: str | None = None,
+        **kwargs: Any,
+    ) -> Runnable[Any, AIMessage]:
+        """Return a copy of this resilient model with tools bound for Stage 2 agents."""
+        return self.model_copy(
+            update={
+                "bound_tools_args": {
+                    "tools": list(tools),
+                    "tool_choice": tool_choice,
+                    "kwargs": kwargs,
+                }
+            }
+        )
+
+    def _build_retrying(self, candidate: ProviderCandidate) -> Retrying:
+        return Retrying(
+            reraise=True,
+            stop=stop_after_attempt(1 + self.max_retries),
+            wait=wait_exponential_jitter(initial=self.retry_min_wait, max=self.retry_max_wait),
+            retry=retry_if_exception(is_retryable_error),
+            before_sleep=_log_retry_attempt(candidate.provider, candidate.model_name),
+        )
+
+    def _build_async_retrying(self, candidate: ProviderCandidate) -> AsyncRetrying:
+        return AsyncRetrying(
+            reraise=True,
+            stop=stop_after_attempt(1 + self.max_retries),
+            wait=wait_exponential_jitter(initial=self.retry_min_wait, max=self.retry_max_wait),
+            retry=retry_if_exception(is_retryable_error),
+            before_sleep=_log_retry_attempt(candidate.provider, candidate.model_name),
+        )
+
+    def _prepare_cache_context(
+        self,
+        candidate: ProviderCandidate,
+        messages: list[BaseMessage],
+        stop: list[str] | None,
+        kwargs: dict[str, Any],
+    ) -> tuple[bool, str | None]:
+        allow_cache = bool(kwargs.get("cache", True))
+        if self.response_cache is None or not self.response_cache.is_cacheable_request(
+            messages, allow_cache=allow_cache
+        ):
+            return False, None
+
+        extra_params: dict[str, Any] = {}
+        if self.bound_tools_args is not None:
+            extra_params["tools_count"] = len(self.bound_tools_args["tools"])
+            extra_params["tool_choice"] = self.bound_tools_args.get("tool_choice")
+        key = self.response_cache.build_key(
+            provider=candidate.provider,
+            model=candidate.model_name,
+            messages=messages,
+            temperature=self.temperature,
+            stop=stop,
+            extra_params=extra_params or None,
+        )
+        return True, key
+
+    @staticmethod
+    def _to_chat_result(message: AIMessage, provider: str, *, cached: bool = False) -> ChatResult:
+        meta = dict(message.response_metadata or {})
+        meta.setdefault("ragquest_provider", provider)
+        meta["ragquest_cached"] = cached
+        enriched = message.model_copy(update={"response_metadata": meta})
+        return ChatResult(generations=[ChatGeneration(message=enriched)])
+
+    def _call_candidate(
+        self,
+        candidate: ProviderCandidate,
+        messages: list[BaseMessage],
+        stop: list[str] | None,
+        run_manager: CallbackManagerForLLMRun | None,
+        kwargs: dict[str, Any],
+    ) -> ChatResult:
+        call_kwargs = {k: v for k, v in kwargs.items() if k != "cache"}
+        if self.bound_tools_args is not None:
+            bound = candidate.model.bind_tools(
+                self.bound_tools_args["tools"],
+                tool_choice=self.bound_tools_args.get("tool_choice"),
+                **self.bound_tools_args.get("kwargs", {}),
+            )
+            ai_msg = bound.invoke(messages, stop=stop, **call_kwargs)
+            return self._to_chat_result(ai_msg, candidate.provider, cached=False)
+
+        result = candidate.model._generate(
+            messages, stop=stop, run_manager=run_manager, **call_kwargs
+        )
+        if result.generations:
+            msg = result.generations[0].message
+            if isinstance(msg, AIMessage):
+                return self._to_chat_result(msg, candidate.provider, cached=False)
+        return result
+
+    async def _acall_candidate(
+        self,
+        candidate: ProviderCandidate,
+        messages: list[BaseMessage],
+        stop: list[str] | None,
+        run_manager: AsyncCallbackManagerForLLMRun | None,
+        kwargs: dict[str, Any],
+    ) -> ChatResult:
+        call_kwargs = {k: v for k, v in kwargs.items() if k != "cache"}
+        if self.bound_tools_args is not None:
+            bound = candidate.model.bind_tools(
+                self.bound_tools_args["tools"],
+                tool_choice=self.bound_tools_args.get("tool_choice"),
+                **self.bound_tools_args.get("kwargs", {}),
+            )
+            ai_msg = await bound.ainvoke(messages, stop=stop, **call_kwargs)
+            return self._to_chat_result(ai_msg, candidate.provider, cached=False)
+
+        result = await candidate.model._agenerate(
+            messages, stop=stop, run_manager=run_manager, **call_kwargs
+        )
+        if result.generations:
+            msg = result.generations[0].message
+            if isinstance(msg, AIMessage):
+                return self._to_chat_result(msg, candidate.provider, cached=False)
+        return result
+
+    def _get_cached_result(
+        self,
+        candidate: ProviderCandidate,
+        messages: list[BaseMessage],
+        stop: list[str] | None,
+        kwargs: dict[str, Any],
+    ) -> tuple[bool, str | None, ChatResult | None]:
+        cacheable, cache_key = self._prepare_cache_context(candidate, messages, stop, kwargs)
+        if cacheable and cache_key is not None and self.response_cache is not None:
+            cached_msg = self.response_cache.get(cache_key)
+            if cached_msg is not None:
+                logger.debug(
+                    "LLM cache hit for provider '%s' (model '%s').",
+                    candidate.provider,
+                    candidate.model_name,
+                )
+                return cacheable, cache_key, self._to_chat_result(
+                    cached_msg, candidate.provider, cached=True
+                )
+        return cacheable, cache_key, None
+
+    def _store_cached_result(
+        self, cacheable: bool, cache_key: str | None, result: ChatResult
+    ) -> None:
+        if (
+            cacheable
+            and cache_key is not None
+            and self.response_cache is not None
+            and result.generations
+        ):
+            msg = result.generations[0].message
+            if isinstance(msg, AIMessage):
+                self.response_cache.set(cache_key, msg)
+
+    def _handle_candidate_failure(
+        self,
+        idx: int,
+        candidate: ProviderCandidate,
+        exc: Exception,
+        errors: list[tuple[str, Exception]],
+    ) -> None:
+        classified = classify_provider_error(exc)
+        errors.append((candidate.provider, classified))
+        if not should_fallback_on_error(classified):
+            logger.error(
+                "Non-fallback error on provider '%s' (model '%s'): %s",
+                candidate.provider,
+                candidate.model_name,
+                classified,
+            )
+            raise classified from exc
+
+        if idx < len(self.candidates) - 1:
+            next_candidate = self.candidates[idx + 1]
+            logger.warning(
+                "Provider '%s' (model '%s') failed with %s; falling back to '%s' (%s).",
+                candidate.provider,
+                candidate.model_name,
+                type(classified).__name__,
+                next_candidate.provider,
+                next_candidate.model_name,
+            )
+
+    def close(self) -> None:
+        """Close the underlying response cache if initialized."""
+        if self.response_cache is not None:
+            self.response_cache.close()
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        errors: list[tuple[str, Exception]] = []
+
+        for idx, candidate in enumerate(self.candidates):
+            cacheable, cache_key, cached = self._get_cached_result(
+                candidate, messages, stop, kwargs
+            )
+            if cached is not None:
+                return cached
+
+            try:
+                retrying = self._build_retrying(candidate)
+                result = retrying(
+                    self._call_candidate,
+                    candidate,
+                    messages,
+                    stop,
+                    run_manager,
+                    kwargs,
+                )
+            except Exception as exc:
+                self._handle_candidate_failure(idx, candidate, exc, errors)
+                continue
+
+            self._store_cached_result(cacheable, cache_key, result)
+            return result
+
+        raise LLMProviderExhaustedError(errors)
+
+    async def _agenerate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        errors: list[tuple[str, Exception]] = []
+
+        for idx, candidate in enumerate(self.candidates):
+            cacheable, cache_key, cached = self._get_cached_result(
+                candidate, messages, stop, kwargs
+            )
+            if cached is not None:
+                return cached
+
+            try:
+                retrying = self._build_async_retrying(candidate)
+                result = await retrying(
+                    self._acall_candidate,
+                    candidate,
+                    messages,
+                    stop,
+                    run_manager,
+                    kwargs,
+                )
+            except Exception as exc:
+                self._handle_candidate_failure(idx, candidate, exc, errors)
+                continue
+
+            self._store_cached_result(cacheable, cache_key, result)
+            return result
+
+        raise LLMProviderExhaustedError(errors)
+
+
+def _build_provider_candidate(
+    provider: ProviderName,
+    task: TaskType,
+    settings: LLMSettings,
+    temperature: float,
+    *,
+    role: str,
+) -> ProviderCandidate:
+    if provider not in _PROVIDER_BUILDERS:
+        raise LLMConfigurationError(f"Unsupported LLM provider: '{provider}'")
+
+    settings.validate_provider_credentials(provider, role=role)
+    model_name = settings.get_model_name(provider, task)
+    builder = _PROVIDER_BUILDERS[provider]
+    model = builder(model_name, settings, temperature)
+    return ProviderCandidate(provider=provider, model_name=model_name, model=model)
+
+
+def get_llm(
+    task: TaskType = "fast",
+    *,
+    provider: ProviderName | None = None,
+    temperature: float | None = None,
+    use_cache: bool | None = None,
+    settings: LLMSettings | None = None,
+) -> ResilientChatModel:
+    """Create a configured, LangChain-compatible chat model for the given task.
+
+    Args:
+        task: Workload profile, either ``"fast"`` or ``"reasoning"``.
+        provider: Optional explicit provider override (disables automatic fallback).
+        temperature: Optional sampling temperature override.
+        use_cache: Optional override for disk response caching.
+        settings: Optional preloaded ``LLMSettings`` instance.
+    """
+    if task not in ("fast", "reasoning"):
+        raise LLMConfigurationError(f"Invalid task '{task}'. Expected 'fast' or 'reasoning'.")
+
+    cfg = settings or load_llm_settings()
+    resolved_temp = cfg.llm_temperature if temperature is None else temperature
+    provider_chain = cfg.get_provider_chain(primary_override=provider)
+
+    candidates = [
+        _build_provider_candidate(
+            prov,
+            task,
+            cfg,
+            resolved_temp,
+            role="primary" if idx == 0 else "fallback",
+        )
+        for idx, prov in enumerate(provider_chain)
+    ]
+
+    cache_enabled = cfg.llm_cache_enabled if use_cache is None else use_cache
+    response_cache = LLMResponseCache(
+        enabled=cache_enabled,
+        ttl_seconds=cfg.llm_cache_ttl,
+        directory=cfg.llm_cache_dir,
+        skip_sensitive=cfg.llm_cache_skip_sensitive,
+    )
+
+    return ResilientChatModel(
+        task=task,
+        temperature=resolved_temp,
+        candidates=candidates,
+        max_retries=cfg.llm_max_retries,
+        retry_min_wait=cfg.llm_retry_min_wait,
+        retry_max_wait=cfg.llm_retry_max_wait,
+        response_cache=response_cache,
+    )
