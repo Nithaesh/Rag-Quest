@@ -1,5 +1,7 @@
-"""Public exports for RagQuest Stage 2 central tool registry."""
+"""Public exports for RagQuest Stage 2 tool registry and Stage 3 Q&A graph."""
 
+from core.agents.qa_graph import create_qa_graph
+from core.agents.qa_state import QAResponse, QAState, QuestionCategory, QuestionClassification
 from core.agents.tool_errors import (
     DuplicateToolError,
     InvalidToolResultError,
@@ -42,7 +44,11 @@ __all__ = [
     "GetSourceCatalogInput",
     "InvalidToolResultError",
     "MissingToolImplementationError",
+    "QAResponse",
+    "QAState",
     "QuerySqlInput",
+    "QuestionCategory",
+    "QuestionClassification",
     "ResolveEntityInput",
     "RunValidatedSqlInput",
     "SearchCommsInput",
@@ -60,6 +66,7 @@ __all__ = [
     "UnknownToolError",
     "VerifyClaimsInput",
     "create_default_registry",
+    "create_qa_graph",
     "normalize_tool_result",
     "resolve_tool_mode",
 ]
