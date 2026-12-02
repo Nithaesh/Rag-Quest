@@ -1,4 +1,5 @@
 import fixtureData from "../fixtures/trace.json";
+import { isMockMode } from "../shared/api";
 import { IconCalendar } from "../shared/Icons";
 import { useInvestigatorStore } from "../shared/store";
 import type { InvestigationReport } from "../shared/types";
@@ -67,7 +68,22 @@ function buildHtmlReport(report: InvestigationReport): string {
 
 export function ReportScreen() {
   const storeReport = useInvestigatorStore((s) => s.report);
-  const report = storeReport ?? (fixtureData.report as unknown as InvestigationReport);
+  const mock = isMockMode();
+  const report =
+    storeReport ?? (mock ? (fixtureData.report as unknown as InvestigationReport) : null);
+
+  if (!report) {
+    return (
+      <main className="px-6 py-16 pb-32 mx-auto w-full max-w-[680px]">
+        <h1 className="font-display text-4xl m-0 mb-3" style={{ color: "var(--ink)" }}>
+          Investigation report
+        </h1>
+        <p style={{ color: "var(--muted)" }}>
+          No investigation report yet. Run an investigation from Home to generate a grounded report.
+        </p>
+      </main>
+    );
+  }
 
   return (
     <main className="px-6 py-12 pb-32 mx-auto w-full max-w-[680px]">

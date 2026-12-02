@@ -59,10 +59,10 @@ function buildTraceNodes(events: TraceEvent[]): TraceNodeItem[] {
 
 export function InvestigationScreen() {
   const [params] = useSearchParams();
-  const question = params.get("q") || fixtureData.question;
+  const mock = isMockMode(params.toString() ? `?${params.toString()}` : undefined);
+  const question = params.get("q") || (mock ? fixtureData.question : "");
   const mode = params.get("mode") || "investigate";
   const depth = Number(params.get("depth") || 3);
-  const mock = isMockMode(params.toString() ? `?${params.toString()}` : undefined);
 
   const {
     traceEvents,
@@ -81,6 +81,10 @@ export function InvestigationScreen() {
   const [highlightedSource, setHighlightedSource] = useState<SourceType | null>(null);
 
   useEffect(() => {
+    if (!question.trim()) {
+      setStreaming(false);
+      return;
+    }
     let cleanup: (() => void) | undefined;
     let active = true;
 
@@ -186,7 +190,18 @@ export function InvestigationScreen() {
           </p>
         )}
 
-        {!report && isStreaming && (
+        {!question.trim() && (
+          <div className="max-w-[72ch] ui-card p-6">
+            <h1 className="font-display text-3xl m-0 mb-2" style={{ color: "var(--ink)" }}>
+              No active question
+            </h1>
+            <p className="m-0 text-sm" style={{ color: "var(--muted)" }}>
+              Ask a question from Home to start a real-time investigation.
+            </p>
+          </div>
+        )}
+
+        {question.trim() && !report && isStreaming && (
           <div className="max-w-[72ch]">
             <h1
               className="font-display m-0 mb-4"

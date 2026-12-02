@@ -608,6 +608,18 @@ class InvestigationNodeSuite:
             limitations.append(
                 "Executed in TOOL_MODE=mock using simulated sample evidence, not live data."
             )
+        else:
+            unavailable = [
+                t.name
+                for t in self.registry.list_tools(available_only=False)
+                if not t.is_available("real")
+            ]
+            if unavailable:
+                limitations.append(
+                    "Unavailable tools in real mode (not searched): "
+                    + ", ".join(unavailable)
+                    + "."
+                )
         if state.get("budget_exhausted"):
             limitations.append(
                 f"Investigation stopped due to budget/tool limit: {state.get('decision_reason')}"

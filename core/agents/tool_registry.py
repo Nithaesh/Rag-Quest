@@ -355,6 +355,13 @@ class ToolRegistry:
             field_name: getattr(validated_model, field_name)
             for field_name in type(validated_model).model_fields
         }
+        logger.info(
+            "Invoking tool | tool=%s mode=%s impl=%s.%s",
+            name,
+            self._mode,
+            fn.__module__,
+            getattr(fn, "__qualname__", type(fn).__name__),
+        )
         return definition, fn, validated_kwargs
 
     def _finalize_result(
