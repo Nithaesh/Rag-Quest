@@ -54,8 +54,20 @@ async def chat(
     conversation_id = payload.conversation_id or str(uuid4())
     logger.info("Chat request received | conversation_id=%s", conversation_id)
 
+    from core.llm.audit import llm_audit_scope
+
     try:
-        graph_state = await qa_graph.ainvoke({"question": payload.question})
+        with llm_audit_scope() as tracker:
+            graph_state = await qa_graph.ainvoke({"question": payload.question})
+            usage_summary = tracker.summarize()
+            logger.info(
+                "Chat LLM usage | conversation_id=%s calls=%d total_tokens=%d "
+                "local_ollama=%s",
+                conversation_id,
+                usage_summary.get("total_calls", 0),
+                usage_summary.get("total_tokens", 0),
+                usage_summary.get("used_local_ollama", False),
+            )
     except LLMConfigurationError as exc:
         logger.error("LLM configuration error | conversation_id=%s", conversation_id)
         raise HTTPException(

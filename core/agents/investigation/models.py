@@ -96,3 +96,4 @@ class InvestigationReport(BaseModel):
     limitations: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    llm_usage: dict[str, Any] = Field(default_factory=dict)

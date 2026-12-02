@@ -538,7 +538,8 @@ def parse_emails(
             raise DocumentParseError(f"Email entry #{idx} in '{path}' is missing an email_id/id")
 
         raw_ts = _first_present(
-            item, ("timestamp", "date", "sent_at", "created_at", "received_at", "time")
+            item,
+            ("timestamp", "timestamp_utc", "date", "sent_at", "created_at", "received_at", "time"),
         )
         utc_ts = normalize_utc_timestamp(raw_ts)
 
@@ -904,7 +905,9 @@ def parse_slack_messages(
             channel_id = channel_token_clean
             channel_name = channel_token_clean
 
-        raw_ts_val = _first_present(item, ("timestamp", "ts", "created_at", "date", "sent_at"))
+        raw_ts_val = _first_present(
+            item, ("timestamp", "timestamp_utc", "ts", "created_at", "date", "sent_at")
+        )
         dt = _parse_timestamp_datetime(raw_ts_val)
         utc_ts = dt.isoformat().replace("+00:00", "Z")
         ts_raw = str(item.get("ts") if item.get("ts") is not None else raw_ts_val).strip()

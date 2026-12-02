@@ -30,12 +30,19 @@ from tenacity import (
     wait_exponential_jitter,
 )
 
+from core.llm.audit import (
+    LLMCallRecord,
+    get_current_node_name,
+    get_provider_cooldowns,
+    record_llm_call,
+)
 from core.llm.cache import LLMResponseCache
 from core.llm.config import LLMSettings, ProviderName, TaskType, load_llm_settings
 from core.llm.exceptions import (
     LLMConfigurationError,
     LLMProviderExhaustedError,
     LLMQuotaExhaustedError,
+    LLMRateLimitError,
     classify_provider_error,
     is_retryable_error,
     should_fallback_on_error,
@@ -162,11 +169,28 @@ class ResilientChatModel(BaseChatModel):
             }
         )
 
+    def _wait_strategy(self) -> Callable[[RetryCallState], float]:
+        import re
+
+        exp_wait = wait_exponential_jitter(initial=self.retry_min_wait, max=self.retry_max_wait)
+        retry_after_re = re.compile(r"try again in\s+([0-9]+(?:\.[0-9]+)?)s", re.IGNORECASE)
+
+        def _compute_wait(retry_state: RetryCallState) -> float:
+            exc = retry_state.outcome.exception() if retry_state.outcome else None
+            if exc is not None:
+                match = retry_after_re.search(str(exc))
+                if match:
+                    hinted = float(match.group(1)) + 0.5
+                    return max(self.retry_min_wait, min(hinted, 16.0))
+            return exp_wait(retry_state)
+
+        return _compute_wait
+
     def _build_retrying(self, candidate: ProviderCandidate) -> Retrying:
         return Retrying(
             reraise=True,
             stop=stop_after_attempt(1 + self.max_retries),
-            wait=wait_exponential_jitter(initial=self.retry_min_wait, max=self.retry_max_wait),
+            wait=self._wait_strategy(),
             retry=retry_if_exception(is_retryable_error),
             before_sleep=_log_retry_attempt(candidate.provider, candidate.model_name),
         )
@@ -175,7 +199,7 @@ class ResilientChatModel(BaseChatModel):
         return AsyncRetrying(
             reraise=True,
             stop=stop_after_attempt(1 + self.max_retries),
-            wait=wait_exponential_jitter(initial=self.retry_min_wait, max=self.retry_max_wait),
+            wait=self._wait_strategy(),
             retry=retry_if_exception(is_retryable_error),
             before_sleep=_log_retry_attempt(candidate.provider, candidate.model_name),
         )
@@ -303,9 +327,76 @@ class ResilientChatModel(BaseChatModel):
             if isinstance(msg, AIMessage):
                 self.response_cache.set(cache_key, msg)
 
-    def _is_provider_cooled_down(self, provider: str) -> bool:
-        until = self._cooldown_until.get(provider, 0.0)
-        return time.monotonic() < until
+    @staticmethod
+    def _cooldown_key(candidate: ProviderCandidate) -> str:
+        return f"{candidate.provider}:{candidate.model_name}"
+
+    def _is_provider_cooled_down(self, candidate: ProviderCandidate) -> bool:
+        cooldowns = get_provider_cooldowns()
+        return cooldowns.is_cooled_down(self._cooldown_key(candidate)) or cooldowns.is_cooled_down(
+            candidate.provider
+        )
+
+    @staticmethod
+    def _extract_token_usage(
+        messages: list[BaseMessage], result: ChatResult | None
+    ) -> tuple[int, int, int]:
+        if result is not None and result.generations:
+            msg = result.generations[0].message
+            usage = getattr(msg, "usage_metadata", None) or {}
+            if isinstance(usage, dict) and (
+                usage.get("input_tokens") is not None or usage.get("output_tokens") is not None
+            ):
+                in_t = int(usage.get("input_tokens") or 0)
+                out_t = int(usage.get("output_tokens") or 0)
+                tot_t = int(usage.get("total_tokens") or (in_t + out_t))
+                return in_t, out_t, tot_t
+            resp_meta = getattr(msg, "response_metadata", None) or {}
+            token_usage = resp_meta.get("token_usage") or resp_meta.get("usage") or {}
+            if isinstance(token_usage, dict) and token_usage:
+                in_t = int(token_usage.get("prompt_tokens") or token_usage.get("input_tokens") or 0)
+                out_t = int(
+                    token_usage.get("completion_tokens") or token_usage.get("output_tokens") or 0
+                )
+                tot_t = int(token_usage.get("total_tokens") or (in_t + out_t))
+                return in_t, out_t, tot_t
+
+        in_chars = sum(len(str(getattr(m, "content", "") or "")) for m in messages)
+        out_chars = 0
+        if result is not None and result.generations:
+            out_chars = len(str(getattr(result.generations[0].message, "content", "") or ""))
+        in_est = max(1, in_chars // 4) if in_chars else 0
+        out_est = max(1, out_chars // 4) if out_chars else 0
+        return in_est, out_est, in_est + out_est
+
+    def _record_audit(
+        self,
+        candidate: ProviderCandidate,
+        messages: list[BaseMessage],
+        result: ChatResult | None,
+        *,
+        started_at: float,
+        cached: bool,
+        success: bool,
+        error_type: str | None = None,
+    ) -> None:
+        in_t, out_t, tot_t = self._extract_token_usage(messages, result)
+        record_llm_call(
+            LLMCallRecord(
+                provider=candidate.provider,
+                model=candidate.model_name,
+                task=self.task,
+                node_name=get_current_node_name(),
+                input_tokens=in_t,
+                output_tokens=out_t,
+                total_tokens=tot_t,
+                latency_ms=round((time.perf_counter() - started_at) * 1000.0, 2),
+                cached=cached,
+                local_ollama=candidate.provider == "ollama",
+                success=success,
+                error_type=error_type,
+            )
+        )
 
     def _handle_candidate_failure(
         self,
@@ -314,12 +405,25 @@ class ResilientChatModel(BaseChatModel):
         exc: Exception,
         errors: list[tuple[str, Exception]],
     ) -> None:
+        import re
+
         classified = classify_provider_error(exc)
         errors.append((candidate.provider, classified))
+        cooldowns = get_provider_cooldowns()
+        key = self._cooldown_key(candidate)
+
         if isinstance(classified, LLMQuotaExhaustedError) and self.quota_cooldown_seconds > 0:
-            self._cooldown_until[candidate.provider] = (
-                time.monotonic() + self.quota_cooldown_seconds
-            )
+            cooldowns.set_cooldown(key, self.quota_cooldown_seconds)
+        elif (
+            isinstance(classified, LLMRateLimitError)
+            or "rate_limit_exceeded" in str(exc).lower()
+            or "try again in" in str(exc).lower()
+        ):
+            match = re.search(r"try again in\s+([0-9]+(?:\.[0-9]+)?)s", str(exc), re.IGNORECASE)
+            wait_s = float(match.group(1)) + 0.5 if match else 15.0
+            cooldowns.set_cooldown(key, min(max(wait_s, 5.0), 60.0))
+        elif candidate.provider == "ollama":
+            cooldowns.set_cooldown(key, 60.0)
         if not should_fallback_on_error(classified):
             logger.error(
                 "Non-fallback error on provider '%s' (model '%s'): %s",
@@ -355,17 +459,22 @@ class ResilientChatModel(BaseChatModel):
         errors: list[tuple[str, Exception]] = []
 
         for idx, candidate in enumerate(self.candidates):
-            if self._is_provider_cooled_down(candidate.provider) and idx < len(self.candidates) - 1:
+            if self._is_provider_cooled_down(candidate) and idx < len(self.candidates) - 1:
                 logger.info(
-                    "Skipping provider '%s' (daily quota cooldown active); trying fallback.",
+                    "Skipping provider '%s' (model '%s', cooldown active); trying fallback.",
                     candidate.provider,
+                    candidate.model_name,
                 )
                 continue
 
+            t0 = time.perf_counter()
             cacheable, cache_key, cached = self._get_cached_result(
                 candidate, messages, stop, kwargs
             )
             if cached is not None:
+                self._record_audit(
+                    candidate, messages, cached, started_at=t0, cached=True, success=True
+                )
                 return cached
 
             try:
@@ -379,9 +488,21 @@ class ResilientChatModel(BaseChatModel):
                     kwargs,
                 )
             except Exception as exc:
+                self._record_audit(
+                    candidate,
+                    messages,
+                    None,
+                    started_at=t0,
+                    cached=False,
+                    success=False,
+                    error_type=type(classify_provider_error(exc)).__name__,
+                )
                 self._handle_candidate_failure(idx, candidate, exc, errors)
                 continue
 
+            self._record_audit(
+                candidate, messages, result, started_at=t0, cached=False, success=True
+            )
             self._store_cached_result(cacheable, cache_key, result)
             return result
 
@@ -397,17 +518,22 @@ class ResilientChatModel(BaseChatModel):
         errors: list[tuple[str, Exception]] = []
 
         for idx, candidate in enumerate(self.candidates):
-            if self._is_provider_cooled_down(candidate.provider) and idx < len(self.candidates) - 1:
+            if self._is_provider_cooled_down(candidate) and idx < len(self.candidates) - 1:
                 logger.info(
-                    "Skipping provider '%s' (daily quota cooldown active); trying fallback.",
+                    "Skipping provider '%s' (model '%s', cooldown active); trying fallback.",
                     candidate.provider,
+                    candidate.model_name,
                 )
                 continue
 
+            t0 = time.perf_counter()
             cacheable, cache_key, cached = self._get_cached_result(
                 candidate, messages, stop, kwargs
             )
             if cached is not None:
+                self._record_audit(
+                    candidate, messages, cached, started_at=t0, cached=True, success=True
+                )
                 return cached
 
             try:
@@ -421,9 +547,21 @@ class ResilientChatModel(BaseChatModel):
                     kwargs,
                 )
             except Exception as exc:
+                self._record_audit(
+                    candidate,
+                    messages,
+                    None,
+                    started_at=t0,
+                    cached=False,
+                    success=False,
+                    error_type=type(classify_provider_error(exc)).__name__,
+                )
                 self._handle_candidate_failure(idx, candidate, exc, errors)
                 continue
 
+            self._record_audit(
+                candidate, messages, result, started_at=t0, cached=False, success=True
+            )
             self._store_cached_result(cacheable, cache_key, result)
             return result
 
@@ -470,7 +608,7 @@ def get_llm(
 
     cfg = settings or load_llm_settings()
     resolved_temp = cfg.llm_temperature if temperature is None else temperature
-    provider_chain = cfg.get_provider_chain(primary_override=provider)
+    provider_chain = cfg.get_provider_chain(primary_override=provider, task=task)
 
     candidates = [
         _build_provider_candidate(
@@ -499,4 +637,5 @@ def get_llm(
         retry_min_wait=cfg.llm_retry_min_wait,
         retry_max_wait=cfg.llm_retry_max_wait,
         response_cache=response_cache,
+        quota_cooldown_seconds=cfg.llm_quota_cooldown_seconds,
     )

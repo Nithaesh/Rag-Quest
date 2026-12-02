@@ -119,6 +119,10 @@ class LLMSettings(BaseSettings):
     # Provider routing
     llm_primary_provider: ProviderName = "gemini"
     llm_fallback_provider: ProviderName | None = "groq"
+    llm_fast_provider: ProviderName | None = None
+    llm_reasoning_provider: ProviderName | None = None
+    llm_ollama_enabled: bool = False
+    llm_quota_cooldown_seconds: float = Field(default=120.0, ge=0.0)
 
     # Optional overrides applied to the primary provider
     llm_fast_model: str | None = None
@@ -151,6 +155,8 @@ class LLMSettings(BaseSettings):
         "gemini_api_key",
         "groq_api_key",
         "llm_fallback_provider",
+        "llm_fast_provider",
+        "llm_reasoning_provider",
         "llm_fast_model",
         "llm_reasoning_model",
         mode="before",
@@ -209,16 +215,30 @@ class LLMSettings(BaseSettings):
         return getattr(self, field_name)
 
     def get_provider_chain(
-        self, primary_override: ProviderName | None = None
+        self,
+        primary_override: ProviderName | None = None,
+        *,
+        task: TaskType | None = None,
     ) -> list[ProviderName]:
-        """Return ordered providers to attempt: primary first, then optional fallback."""
-        primary = primary_override or self.llm_primary_provider
-        chain: list[ProviderName] = [primary]
-        if (
-            primary_override is None
-            and self.llm_fallback_provider is not None
-            and self.llm_fallback_provider != primary
-        ):
+        """Return ordered providers to attempt for a workload profile."""
+        if primary_override is not None:
+            return [primary_override]
+
+        if task == "fast":
+            primary = self.llm_fast_provider or (
+                "ollama" if self.llm_ollama_enabled else self.llm_primary_provider
+            )
+            chain: list[ProviderName] = [primary]
+            if primary == "ollama" and self.llm_primary_provider not in chain:
+                chain.append(self.llm_primary_provider)
+        elif task == "reasoning":
+            primary = self.llm_reasoning_provider or self.llm_primary_provider
+            chain = [primary]
+        else:
+            primary = self.llm_primary_provider
+            chain = [primary]
+
+        if self.llm_fallback_provider is not None and self.llm_fallback_provider not in chain:
             chain.append(self.llm_fallback_provider)
         return chain
 

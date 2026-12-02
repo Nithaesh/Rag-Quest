@@ -5,6 +5,7 @@ from __future__ import annotations
 from langchain_core.language_models.chat_models import BaseChatModel
 
 from core.agents.grounding.models import ClaimExtractionResult, ExtractedClaim
+from core.llm.audit import llm_node_context
 from core.llm.factory import get_llm
 from core.llm.structured import invoke_structured_with_fallback
 
@@ -50,7 +51,8 @@ async def extract_claims(
     if not cleaned:
         return []
 
-    model = llm or get_llm(task="reasoning")
+    model = llm or get_llm(task="fast")
     prompt = _EXTRACTION_PROMPT.format(answer=cleaned)
-    result = await invoke_structured_with_fallback(model, ClaimExtractionResult, prompt)
+    with llm_node_context("grounding:extract_claims"):
+        result = await invoke_structured_with_fallback(model, ClaimExtractionResult, prompt)
     return _normalize_claim_ids(result.claims)

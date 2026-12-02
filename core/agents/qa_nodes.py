@@ -16,6 +16,7 @@ from core.agents.qa_router import select_tools_for_classification
 from core.agents.qa_state import QAResponse, QAState, QuestionClassification
 from core.agents.tool_errors import ToolError
 from core.agents.tool_registry import ToolRegistry
+from core.llm.audit import get_current_audit_tracker, llm_node_context
 from core.llm.exceptions import LLMError
 from core.llm.factory import get_llm
 from core.llm.structured import invoke_structured_with_fallback
@@ -91,7 +92,7 @@ class QANodeSuite:
     def _get_grounding_llm(self) -> BaseChatModel:
         if self._grounding_llm is not None:
             return self._grounding_llm
-        return self._get_reasoning_llm()
+        return self._get_fast_llm()
 
     async def classify_question(self, state: QAState) -> dict[str, Any]:
         """Node 1: Classify the user question into a category and source list."""
@@ -106,9 +107,10 @@ class QANodeSuite:
         prompt = _load_prompt("classification.txt").format(question=question)
         llm = self._get_fast_llm()
         try:
-            classification = await invoke_structured_with_fallback(
-                llm, QuestionClassification, prompt
-            )
+            with llm_node_context("qa:classify_question"):
+                classification = await invoke_structured_with_fallback(
+                    llm, QuestionClassification, prompt
+                )
         except (LLMError, ValidationError, ValueError) as exc:
             logger.error("Question classification failed: %s", exc)
             return {
@@ -240,8 +242,9 @@ class QANodeSuite:
 
         llm = self._get_reasoning_llm()
         try:
-            response = await llm.ainvoke(prompt)
-            draft_text = response.text.strip()
+            with llm_node_context("qa:synthesize_answer"):
+                response = await llm.ainvoke(prompt)
+                draft_text = response.text.strip()
         except LLMError as exc:
             logger.error("Answer synthesis LLM call failed: %s", exc)
             return {
@@ -419,9 +422,13 @@ class QANodeSuite:
             warnings=warnings,
             errors=errors,
         )
+        response_payload = qa_response.model_dump(mode="json")
+        tracker = get_current_audit_tracker()
+        if tracker is not None:
+            response_payload["llm_usage"] = tracker.summarize()
         return {
             "status": qa_response.status,
             "answer": qa_response.answer,
             "warnings": qa_response.warnings,
-            "response": qa_response.model_dump(mode="json"),
+            "response": response_payload,
         }

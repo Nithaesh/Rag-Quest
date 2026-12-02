@@ -125,6 +125,7 @@ def _map_report_for_frontend(raw_report: dict[str, Any]) -> dict[str, Any]:
         "gaps": list(raw_report.get("evidence_gaps") or []),
         "evidence": evidence,
         "report_markdown": conclusion,
+        "llm_usage": dict(raw_report.get("llm_usage") or {}),
     }
 
 
@@ -163,7 +164,10 @@ async def stream_investigation_run(
     cfg = InvestigationConfig(max_iterations=int(run_entry.get("depth", 3))).model_dump()
 
     async def _generator():
+        from core.llm.audit import _CURRENT_TRACKER, LLMAuditTracker
+
         final_state: dict[str, Any] = {}
+        audit_token = _CURRENT_TRACKER.set(LLMAuditTracker())
         stream_iter = investigation_graph.astream_events(
             {
                 "investigation_id": run_id,
@@ -249,6 +253,7 @@ async def stream_investigation_run(
                 {"run_id": run_id, "error": "Investigation stream failed."},
             )
         finally:
+            _CURRENT_TRACKER.reset(audit_token)
             aclose = getattr(stream_iter, "aclose", None)
             if callable(aclose):
                 await aclose()

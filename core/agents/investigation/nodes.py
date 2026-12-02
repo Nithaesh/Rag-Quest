@@ -38,6 +38,7 @@ from core.agents.investigation.routing import evaluate_stopping_decision
 from core.agents.investigation.state import InvestigationState
 from core.agents.tool_errors import ToolError
 from core.agents.tool_registry import ToolRegistry
+from core.llm.audit import get_current_audit_tracker, llm_node_context
 from core.llm.exceptions import LLMError
 from core.llm.factory import get_llm
 
@@ -76,15 +77,27 @@ class _ConclusionOutput(BaseModel):
     proposed_conclusion: str = Field(..., min_length=1)
 
 
-def _format_evidence_map(evidence_by_id: dict[str, dict[str, Any]]) -> str:
+def _format_evidence_map(
+    evidence_by_id: dict[str, dict[str, Any]],
+    *,
+    max_items: int = 18,
+    max_chars_per_item: int = 360,
+) -> str:
     if not evidence_by_id:
         return "(no evidence collected yet)"
     lines: list[str] = []
-    for eid, item in evidence_by_id.items():
+    items = list(evidence_by_id.items())
+    for eid, item in items[:max_items]:
+        raw_content = str(item.get("content") or "").strip()
+        if len(raw_content) > max_chars_per_item:
+            raw_content = raw_content[:max_chars_per_item].rstrip() + "..."
         lines.append(
             f"- evidence_id={eid} | source={item.get('source_type')}:{item.get('source_id')} "
-            f"| citation={item.get('citation')}\n  content: {item.get('content')}"
+            f"| citation={item.get('citation')}\n  content: {raw_content}"
         )
+    if len(items) > max_items:
+        omitted = len(items) - max_items
+        lines.append(f"... ({omitted} additional evidence item(s) omitted for brevity)")
     return "\n".join(lines)
 
 
@@ -119,7 +132,13 @@ class InvestigationNodeSuite:
     def _get_grounding_llm(self) -> BaseChatModel:
         if self._grounding_llm is not None:
             return self._grounding_llm
-        return self._get_reasoning_llm()
+        return self._get_fast_llm()
+
+    def _get_planner_llm(self) -> BaseChatModel:
+        # Preserve explicit reasoning_llm injection for scripted tests; use fast LLM in production.
+        if self._reasoning_llm is not None and self._fast_llm is not None:
+            return self._reasoning_llm
+        return self._get_fast_llm()
 
     async def initialize_investigation(self, state: InvestigationState) -> dict[str, Any]:
         """Node 1: Initialize investigation ID, counters, budgets, and empty collections."""
@@ -160,11 +179,12 @@ class InvestigationNodeSuite:
             return {"scope": scope.model_dump(mode="json")}
 
         try:
-            scope = await invoke_structured(
-                self._get_fast_llm(),
-                InvestigationScope,
-                UNDERSTAND_PROMPT.format(question=question),
-            )
+            with llm_node_context("investigation:understand_question"):
+                scope = await invoke_structured(
+                    self._get_fast_llm(),
+                    InvestigationScope,
+                    UNDERSTAND_PROMPT.format(question=question),
+                )
         except (LLMError, ValidationError, ValueError) as exc:
             logger.warning("understand_question fallback due to: %s", exc)
             scope = InvestigationScope(
@@ -194,7 +214,8 @@ class InvestigationNodeSuite:
         )
 
         try:
-            out = await invoke_structured(self._get_reasoning_llm(), _HypothesesOutput, prompt)
+            with llm_node_context("investigation:generate_hypotheses"):
+                out = await invoke_structured(self._get_reasoning_llm(), _HypothesesOutput, prompt)
             raw_hypotheses = out.hypotheses[: cfg.max_hypotheses]
         except (LLMError, ValidationError, ValueError) as exc:
             logger.warning("generate_hypotheses failed safely: %s", exc)
@@ -235,9 +256,10 @@ class InvestigationNodeSuite:
         tool_call_count = state.get("tool_call_count", 0)
 
         try:
-            plan, plan_warnings = await plan_investigation_step(
-                llm=self._get_reasoning_llm(),
-                registry=self.registry,
+            with llm_node_context("investigation:plan_investigation"):
+                plan, plan_warnings = await plan_investigation_step(
+                    llm=self._get_planner_llm(),
+                    registry=self.registry,
                 objective=scope.objective,
                 hypotheses=hypotheses,
                 evidence_gaps=gaps,
@@ -362,7 +384,10 @@ class InvestigationNodeSuite:
         )
 
         try:
-            analysis = await invoke_structured(self._get_reasoning_llm(), _AnalysisOutput, prompt)
+            with llm_node_context("investigation:analyze_evidence"):
+                analysis = await invoke_structured(
+                    self._get_reasoning_llm(), _AnalysisOutput, prompt
+                )
         except (LLMError, ValidationError, ValueError) as exc:
             logger.warning("analyze_evidence failed safely: %s", exc)
             return {
@@ -412,9 +437,10 @@ class InvestigationNodeSuite:
         )
 
         try:
-            eval_out = await invoke_structured(
-                self._get_reasoning_llm(), _HypothesisEvalOutput, prompt
-            )
+            with llm_node_context("investigation:evaluate_hypotheses"):
+                eval_out = await invoke_structured(
+                    self._get_reasoning_llm(), _HypothesisEvalOutput, prompt
+                )
         except (LLMError, ValidationError, ValueError) as exc:
             logger.warning("evaluate_hypotheses failed safely: %s", exc)
             return {
@@ -471,6 +497,22 @@ class InvestigationNodeSuite:
                 "unresolved_questions": [state.get("question", "")],
             }
 
+        cfg = InvestigationConfig.model_validate(state.get("config") or {})
+        if (
+            state.get("iteration_count", 0) >= cfg.max_iterations
+            or state.get("tool_call_count", 0) >= cfg.max_tool_calls
+        ):
+            # Budget reached; derive remaining gaps deterministically without an extra LLM call.
+            det_gaps: list[str] = []
+            for h in state.get("hypotheses") or []:
+                for g in h.get("evidence_gaps") or []:
+                    if g not in det_gaps:
+                        det_gaps.append(str(g))
+            return {
+                "evidence_gaps": det_gaps,
+                "unresolved_questions": [],
+            }
+
         hyp_block = "\n".join(
             f"- {h.get('hypothesis_id')} [{h.get('status')}]: {h.get('statement')} "
             f"(gaps={h.get('evidence_gaps')})"
@@ -487,7 +529,8 @@ class InvestigationNodeSuite:
         )
 
         try:
-            gaps_out = await invoke_structured(self._get_reasoning_llm(), _GapsOutput, prompt)
+            with llm_node_context("investigation:identify_evidence_gaps"):
+                gaps_out = await invoke_structured(self._get_planner_llm(), _GapsOutput, prompt)
             return {
                 "evidence_gaps": gaps_out.evidence_gaps,
                 "unresolved_questions": gaps_out.unresolved_questions,
@@ -554,9 +597,10 @@ class InvestigationNodeSuite:
         warnings = list(state.get("warnings") or [])
 
         try:
-            conc = await invoke_structured(
-                self._get_reasoning_llm(), _ConclusionOutput, prompt
-            )
+            with llm_node_context("investigation:synthesize_report"):
+                conc = await invoke_structured(
+                    self._get_reasoning_llm(), _ConclusionOutput, prompt
+                )
             executive_summary = conc.executive_summary
             proposed_conclusion = conc.proposed_conclusion
         except (LLMError, ValidationError, ValueError) as exc:
@@ -567,10 +611,11 @@ class InvestigationNodeSuite:
             )
 
         engine = GroundingEngine(llm=self._get_grounding_llm())
-        grounded = await engine.ground_answer(
-            proposed_conclusion,
-            list(evidence_by_id.values()),
-        )
+        with llm_node_context("investigation:ground_findings"):
+            grounded = await engine.ground_answer(
+                proposed_conclusion,
+                list(evidence_by_id.values()),
+            )
         if not grounded.grounding_completed:
             warnings.append(
                 "Investigation conclusion could not be fully grounded: "
@@ -629,6 +674,19 @@ class InvestigationNodeSuite:
                 "Grounding verification did not complete; treat claims as unverified."
             )
 
+        tracker = get_current_audit_tracker()
+        usage_summary = tracker.summarize() if tracker is not None else {}
+        if usage_summary:
+            logger.info(
+                "Investigation LLM summary | id=%s calls=%d total_tokens=%d "
+                "cached=%d local_ollama=%s",
+                state.get("investigation_id", ""),
+                usage_summary.get("total_calls", 0),
+                usage_summary.get("total_tokens", 0),
+                usage_summary.get("cached_calls", 0),
+                usage_summary.get("used_local_ollama", False),
+            )
+
         report = InvestigationReport(
             investigation_id=state.get("investigation_id", ""),
             question=state.get("question", ""),
@@ -656,6 +714,7 @@ class InvestigationNodeSuite:
             limitations=limitations,
             errors=list(state.get("errors") or []),
             warnings=list(state.get("warnings") or []),
+            llm_usage=usage_summary,
         )
 
         return {"final_report": report.model_dump(mode="json")}

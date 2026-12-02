@@ -21,6 +21,7 @@ from core.agents.grounding.models import (
     GroundingStatus,
 )
 from core.agents.tool_models import Evidence
+from core.llm.audit import llm_node_context
 from core.llm.exceptions import LLMError
 from core.llm.factory import get_llm
 from core.llm.structured import invoke_structured_with_fallback
@@ -74,7 +75,7 @@ class GroundingEngine:
 
     def _get_llm(self) -> BaseChatModel:
         if self._llm is None:
-            self._llm = get_llm(task="reasoning")
+            self._llm = get_llm(task="fast")
         return self._llm
 
     async def assess_claim(
@@ -103,9 +104,10 @@ class GroundingEngine:
             candidates_block=_format_candidates(candidates),
         )
 
-        assessment = await invoke_structured_with_fallback(
-            model, _ClaimAssessmentOutput, prompt
-        )
+        with llm_node_context("grounding:assess_claim"):
+            assessment = await invoke_structured_with_fallback(
+                model, _ClaimAssessmentOutput, prompt
+            )
 
         by_id = {ev.evidence_id: ev for ev in candidates}
         valid_ids = [eid for eid in assessment.matched_evidence_ids if eid in by_id]

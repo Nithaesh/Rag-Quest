@@ -20,8 +20,14 @@ def discover_available_tools(registry: ToolRegistry) -> list[dict[str, Any]]:
 
 
 def action_signature(tool_name: str, arguments: dict[str, Any]) -> str:
-    """Create a canonical string signature to avoid repeating identical tool calls."""
-    return f"{tool_name}:{json.dumps(arguments, sort_keys=True, default=str)}"
+    """Create a normalized string signature to avoid repeating equivalent tool calls."""
+    normalized_args: dict[str, Any] = {}
+    for k, v in arguments.items():
+        if isinstance(v, str) and k in ("query", "question", "name_or_id", "sql"):
+            normalized_args[k] = " ".join(v.strip().lower().split())
+        else:
+            normalized_args[k] = v
+    return f"{tool_name}:{json.dumps(normalized_args, sort_keys=True, default=str)}"
 
 
 def _format_tools_block(tool_summaries: list[dict[str, Any]]) -> str:

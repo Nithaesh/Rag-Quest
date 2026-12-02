@@ -82,6 +82,8 @@ async def ainvoke_investigation(
     mode: ToolMode | str | None = None,
 ) -> dict[str, Any]:
     """Asynchronously run an end-to-end investigation and return the final state."""
+    from core.llm.audit import get_current_audit_tracker, llm_audit_scope
+
     compiled = build_investigation_graph(
         registry=registry,
         fast_llm=fast_llm,
@@ -90,6 +92,9 @@ async def ainvoke_investigation(
         config=config,
         mode=mode,
     )
+    if get_current_audit_tracker() is None:
+        with llm_audit_scope():
+            return await compiled.ainvoke({"question": question})
     return await compiled.ainvoke({"question": question})
 
 
