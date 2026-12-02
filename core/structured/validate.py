@@ -268,6 +268,28 @@ def _collect_select_aliases(select_node: exp.Select) -> set[str]:
     return aliases
 
 
+_COMPARISON_PREDICATES: tuple[type[exp.Expression], ...] = tuple(
+    cls
+    for cls in (
+        exp.EQ,
+        exp.NEQ,
+        exp.GT,
+        exp.GTE,
+        exp.LT,
+        exp.LTE,
+        exp.Like,
+        exp.ILike,
+        getattr(exp, "Glob", None),
+        getattr(exp, "SimilarTo", None),
+        getattr(exp, "RegexpLike", None),
+        getattr(exp, "RegexpILike", None),
+        exp.In,
+        exp.Between,
+    )
+    if cls is not None
+)
+
+
 def _validate_select_tree(
     node: exp.Expression,
     allowed_schema: dict[str, set[str]],
@@ -452,7 +474,7 @@ def _validate_select_tree(
             for bool_lit in clause.find_all(exp.Boolean):
                 if bool_lit.find_ancestor(exp.Select) is node and isinstance(bool_lit.parent, (exp.Where, exp.Having, exp.And, exp.Or, exp.Not)):
                     raise SQLValidationError("Constant boolean filter predicates are prohibited.", code="CONSTANT_FILTER_PROHIBITED")
-            for cmp_node in clause.find_all(exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE, exp.Like, exp.ILike, exp.In, exp.Between):
+            for cmp_node in clause.find_all(*_COMPARISON_PREDICATES):
                 if cmp_node.find_ancestor(exp.Select) is not node:
                     continue
                 # Reject constant tautologies like 1=1 or 'a'='a'

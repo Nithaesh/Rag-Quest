@@ -130,7 +130,7 @@ def load_emails(
     if not emails_json.exists():
         raise FileNotFoundError(f"Email JSON file not found: {emails_json}")
 
-    raw_data = json.loads(emails_json.read_text(encoding="utf-8"))
+    raw_data = json.loads(emails_json.read_text(encoding="utf-8-sig"))
     if not isinstance(raw_data, list):
         raise ValueError(f"Expected JSON array in {emails_json}, got {type(raw_data).__name__}")
 
@@ -162,9 +162,25 @@ def load_emails(
         att_refs: list[AttachmentRef] = []
         resolved_att_root = attachments_dir.resolve()
         for fname in _as_str_list(item.get("attachments")):
-            att_path = (attachments_dir / fname).resolve()
-            safe_subpath = att_path.is_relative_to(resolved_att_root)
-            exists = safe_subpath and att_path.is_file()
+            if "\x00" in fname:
+                att_refs.append(
+                    AttachmentRef(
+                        filename=fname,
+                        relative_path=f"<unsafe_path>:{fname}",
+                        exists=False,
+                        size_bytes=None,
+                    )
+                )
+                missing_attachments.append(fname)
+                continue
+            try:
+                att_path = (attachments_dir / fname).resolve()
+                safe_subpath = att_path.is_relative_to(resolved_att_root)
+                exists = safe_subpath and att_path.is_file()
+            except (OSError, ValueError):
+                att_path = attachments_dir
+                safe_subpath = False
+                exists = False
             if not exists:
                 missing_attachments.append(fname)
             att_refs.append(
@@ -225,9 +241,9 @@ def load_slack(
             raise FileNotFoundError(f"Required Slack file not found: {req}")
 
     root_path = Path(dataset_root) if dataset_root is not None else None
-    raw_channels = json.loads(channels_path.read_text(encoding="utf-8"))
-    raw_users = json.loads(users_path.read_text(encoding="utf-8"))
-    raw_messages = json.loads(messages_path.read_text(encoding="utf-8"))
+    raw_channels = json.loads(channels_path.read_text(encoding="utf-8-sig"))
+    raw_users = json.loads(users_path.read_text(encoding="utf-8-sig"))
+    raw_messages = json.loads(messages_path.read_text(encoding="utf-8-sig"))
     for name, payload in (("channels.json", raw_channels), ("users.json", raw_users), ("messages.json", raw_messages)):
         if not isinstance(payload, list):
             raise ValueError(f"Expected JSON array in {name}, got {type(payload).__name__}")

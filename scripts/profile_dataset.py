@@ -29,8 +29,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    profile = profile_dataset(args.dataset_root)
-    json_path, md_path = write_profile_outputs(profile, args.output_dir)
+    try:
+        profile = profile_dataset(args.dataset_root)
+        json_path, md_path = write_profile_outputs(profile, args.output_dir)
+    except (FileNotFoundError, NotADirectoryError, OSError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
     summary = profile["summary"]
     print(f"Profiled {summary['total_files']} files ({summary['total_bytes']} bytes).")
     print(f"Warnings: {summary['warning_count']}")

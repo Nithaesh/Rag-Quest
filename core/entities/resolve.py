@@ -1524,10 +1524,9 @@ def resolve_entity_records(
                     )
 
     if name_candidates:
-        bounded = name_candidates[:max_candidates]
-        # Resolve verified slack_user->employee links solely to count distinct underlying identities
+        # Resolve verified slack_user->employee links across all matches before truncating by max_candidates
         canonical_identities: set[tuple[str, str]] = set()
-        for cand in bounded:
+        for cand in name_candidates:
             ctype, cid = cand["entity_type"], cand["entity_id"]
             if ctype == "slack_user":
                 su_emp = _norm_str(cand.get("attributes", {}).get("emp_id"))
@@ -1537,6 +1536,7 @@ def resolve_entity_records(
                     canonical_identities.add((ctype, cid))
             else:
                 canonical_identities.add((ctype, cid))
+        bounded = name_candidates[: max(1, int(max_candidates))]
         status = "ambiguous" if len(canonical_identities) > 1 else "candidate"
         cls_label = "ambiguous_multiple_matches" if status == "ambiguous" else "weak_candidate_only"
         return EntityResolutionResult(

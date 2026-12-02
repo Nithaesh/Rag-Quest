@@ -73,7 +73,7 @@ Independent expected answers were queried directly from read-only `mwi_enterpris
 | 3 | `How many FROZEN payouts and total net_inr?` | `COUNT=33` & `SUM(net_inr)` matching raw SQLite | Verified |
 | 4 | `Count, sum and average net_inr for PAID payouts` | `COUNT=233`, exact `SUM`/`AVG`, paginated contributing keys | Verified |
 | 5 | `How many SEV-1 incidents exist?` | Exact `SEV-1` incident count | Verified |
-| 6 | `How many transactions happened in Q3 2026 and total amount?` | Compound `created_at >= '2026-07-01T00:00:00Z' AND created_at < '2026-10-01T00:00:00Z'` | Verified (`DEF-STAB-02` fixed!) |
+| 6 | `How many transactions happened in Q3 2026 and total amount?` | Empty window in `mwi_enterprise.db` (`COUNT=0`; transactions start `2026-10-01T01:08:50Z`); non-empty `October 2026` check (`1,269` rows, `₹5,542,757.0`) was run externally via one-off query rather than committed in `tests/` | `DEF-STAB-02` AST compound filter verified; committed test asserts `record_count == 0` only |
 | 7 | `How many PAID payouts for Partner creators?` | Joined `payouts JOIN creators` multi-filter `PAID` + `Partner` | Verified |
 | 8 | `How many unapproved payouts are there?` | Missing-value filter `approved_by IS NULL` (`67` rows) | Verified |
 | 9 | `How many pending status records exist?` | Ambiguous across tables -> `clarification_needed=True` | Verified |
@@ -110,8 +110,8 @@ All four full-pipeline workflows passed live against the MWI dataset in [`TestSt
 
 ## 13. Data Integrity & 14. Performance
 
-- **Data Integrity:** `mwi_enterprise.db` SHA-256 unchanged at `758ad230b711a726574754c3130b66513473bbc33cd43f1d437e4557e08cfe51`; `3,299/3,299` DuckDB cell parity passed; rollback verified across all `4` failure modes.
-- **Measured Stage 8 Live Timings (Real MWI Dataset):**
+- **Data Integrity:** `mwi_enterprise.db` SHA-256 unchanged at `758ad230b711a726574754c3130b66513473bbc33cd43f1d437e4557e08cfe51`; **`22,927 / 22,927` cells** across `3,299` rows and `11` tables passed DuckDB parity; rollback verified across all `4` failure modes.
+- **Single-Shot Exploratory Stage 8 Live Timings (Real MWI Dataset — unrepeated runs with shared OS disk cache, not repeated statistical benchmarks):**
   - Dataset profiling (`44` files): `0.591s`
   - SQLite-to-DuckDB full import (`11` tables, `3,299` rows): `0.697s`
   - Full log ingestion (`6` files, `48,000` records): `0.925s`

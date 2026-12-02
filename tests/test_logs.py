@@ -142,6 +142,60 @@ class TestLogIngestion(unittest.TestCase):
             self.assertEqual(b_recs[1].parse_status, "encoding_error")
             self.assertEqual(b_recs[2].parse_status, "parsed")
 
+    def test_exhaustive_div2_logs_bom_jsonl_encoding_isolation_and_edges(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Missing directory / file
+            with self.assertRaises(NotADirectoryError):
+                load_logs_directory(root / "missing_dir")
+            with self.assertRaises(FileNotFoundError):
+                load_log_file(root / "missing.log")
+
+            # Empty CSV and header-only CSV
+            empty_csv = root / "empty.csv"
+            empty_csv.write_text("", encoding="utf-8")
+            self.assertEqual(load_log_file(empty_csv, dataset_root=root)[0], [])
+
+            hdr_csv = root / "header_only.csv"
+            hdr_csv.write_text("timestamp_utc,actor\n", encoding="utf-8")
+            self.assertEqual(load_log_file(hdr_csv, dataset_root=root)[0], [])
+
+            # UTF-8 BOM in CSV must NOT corrupt first header key ('timestamp_utc')
+            bom_csv = root / "bom.csv"
+            bom_csv.write_bytes(b"\xef\xbb\xbf" + b"timestamp_utc,actor\n2026-07-01T00:00:00Z,EMP-1\n")
+            bc_recs, _ = load_log_file(bom_csv, dataset_root=root)
+            self.assertEqual(len(bc_recs), 1)
+            self.assertIn("timestamp_utc", bc_recs[0].fields)
+            self.assertEqual(bc_recs[0].timestamp_status, "valid_utc")
+            self.assertEqual(bc_recs[0].physical_line_locator, "[LOG: bom.csv:2]")
+
+            # UTF-8 BOM in JSONL + per-line invalid UTF-8 byte isolation in JSONL
+            bom_jsonl = root / "bom_mixed.jsonl"
+            bom_jsonl.write_bytes(
+                b"\xef\xbb\xbf"
+                + b'{"timestamp_utc": "2026-07-01T00:00:00Z", "ok": 1}\n'
+                + b'{"timestamp_utc": "2026-07-01T00:01:00Z", "bad": "\xff\xfe"}\n'
+                + b'{"timestamp_utc": "2026-07-01T00:02:00Z", "ok": 2}\n'
+            )
+            bj_recs, _ = load_log_file(bom_jsonl, dataset_root=root)
+            self.assertEqual(len(bj_recs), 3)
+            self.assertEqual([r.parse_status for r in bj_recs], ["parsed", "encoding_error", "parsed"])
+            self.assertEqual(bj_recs[0].physical_line_locator, "[LOG: bom_mixed.jsonl:1]")
+            self.assertEqual(bj_recs[2].physical_line_locator, "[LOG: bom_mixed.jsonl:3]")
+
+            # Unclosed CSV quote mid-file emits malformed record without crashing before-row parsing
+            bad_quote_csv = root / "bad_quote.csv"
+            bad_quote_csv.write_text('timestamp_utc,msg\n2026-07-01T00:00:00Z,ok\n2026-07-01T00:01:00Z,"unclosed\n', encoding="utf-8")
+            bq_recs, _ = load_log_file(bad_quote_csv, dataset_root=root)
+            self.assertGreaterEqual(len(bq_recs), 1)
+            self.assertEqual(bq_recs[0].parse_status, "parsed")
+
+            # JSON array with non-dict element isolated
+            arr_mixed = root / "arr.json"
+            arr_mixed.write_text('[{"timestamp_utc": "2026-07-01T00:00:00Z"}, 42]', encoding="utf-8")
+            arr_recs, _ = load_log_file(arr_mixed, dataset_root=root)
+            self.assertEqual([r.parse_status for r in arr_recs], ["parsed", "malformed"])
+
 
 if __name__ == "__main__":
     unittest.main()

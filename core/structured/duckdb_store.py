@@ -291,6 +291,14 @@ class DuckDBStore:
                 conn.execute("BEGIN TRANSACTION")
                 try:
                     self._create_metadata_table(conn, self.METADATA_TABLE)
+                    # Clean up tables previously imported from this source path if removed in updated SQLite
+                    prev_rows = conn.execute(
+                        f"SELECT table_name FROM {_quote_ident(self.METADATA_TABLE)} WHERE source_db_path = ?",
+                        [snapshot.source_relative_path],
+                    ).fetchall()
+                    for (old_tbl,) in prev_rows:
+                        if old_tbl not in snapshot.tables:
+                            conn.execute(f"DROP TABLE IF EXISTS {_quote_ident(old_tbl)}")
                     # Remove stale rows for this source snapshot only; preserve unrelated tables/metadata
                     conn.execute(
                         f"DELETE FROM {_quote_ident(self.METADATA_TABLE)} WHERE source_db_path = ?",
@@ -499,20 +507,30 @@ class DuckDBStore:
                     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
                 ).fetchall()
             ]
+            duck_tables = set(self.list_tables())
             with self.connect(read_only=True) as dconn:
                 for tname in tables:
                     qt = _quote_ident(tname)
                     pragma = sconn.execute(f"PRAGMA table_info({qt})").fetchall()
+                    cols_cnt = len(pragma)
+                    if tname not in duck_tables:
+                        s_cnt = int(sconn.execute(f"SELECT COUNT(*) FROM {qt}").fetchone()[0])
+                        mismatches.append(f"Missing table in DuckDB: {tname}")
+                        table_cells[tname] = {"rows": s_cnt, "columns": cols_cnt, "cells": s_cnt * cols_cnt}
+                        continue
                     pk_cols = [c[1] for c in sorted((c for c in pragma if c[5] > 0), key=lambda x: x[5])]
                     order_cols = pk_cols if pk_cols else [c[1] for c in pragma]
-                    order_sql = " ORDER BY " + ", ".join(_quote_ident(c) for c in order_cols) if order_cols else ""
+                    order_sql = (
+                        " ORDER BY " + ", ".join(f"{_quote_ident(c)} NULLS LAST" for c in order_cols)
+                        if order_cols
+                        else ""
+                    )
                     s_rows = sconn.execute(f"SELECT * FROM {qt}{order_sql}").fetchall()
                     d_rows = dconn.execute(f"SELECT * FROM {qt}{order_sql}").fetchall()
                     if len(s_rows) != len(d_rows):
                         mismatches.append(f"{tname}: row_count sqlite={len(s_rows)} duckdb={len(d_rows)}")
                     elif s_rows != d_rows:
                         mismatches.append(f"{tname}: full-cell value mismatch detected")
-                    cols_cnt = len(pragma)
                     table_cells[tname] = {"rows": len(s_rows), "columns": cols_cnt, "cells": len(s_rows) * cols_cnt}
         finally:
             sconn.close()

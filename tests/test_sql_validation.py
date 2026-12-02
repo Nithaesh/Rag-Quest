@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
@@ -131,6 +133,79 @@ class TestSQLValidationSecurity(unittest.TestCase):
             params=["Finance", "Partner"],
         )
         self.assertEqual(union_v.referenced_tables, ["creators", "employees"])
+
+    def test_exhaustive_div3_validator_exact_boundaries_params_and_adversarial(self) -> None:
+        # Exact boundary checks: limit vs limit + 1
+        sql_100 = "SELECT emp_id FROM employees WHERE emp_id IN (" + ",".join(["?"] * 100) + ")"
+        self.assertEqual(len(validate_sql(sql_100, SAMPLE_SCHEMA, params=["EMP-1"] * 100).params), 100)
+        with self.assertRaises(SQLValidationError) as ctx_p:
+            validate_sql("SELECT emp_id FROM employees WHERE emp_id = ?", SAMPLE_SCHEMA, params=["E"] * 101)
+        self.assertEqual(ctx_p.exception.code, "PARAM_LIMIT_EXCEEDED")
+
+        # 5 JOINs allowed, 6 JOINs rejected
+        joins_5 = "SELECT e0.emp_id FROM employees e0 " + " ".join(
+            f"JOIN employees e{i} ON e0.emp_id = e{i}.emp_id" for i in range(1, 6)
+        )
+        self.assertEqual(validate_sql(joins_5, SAMPLE_SCHEMA).referenced_tables, ["employees"])
+        joins_6 = joins_5 + " JOIN employees e6 ON e0.emp_id = e6.emp_id"
+        with self.assertRaises(SQLValidationError) as ctx_j:
+            validate_sql(joins_6, SAMPLE_SCHEMA)
+        self.assertEqual(ctx_j.exception.code, "RESOURCE_LIMIT_JOINS")
+
+        # 3 CTEs allowed, 4 CTEs rejected
+        ctes_3 = "WITH a AS (SELECT emp_id FROM employees), b AS (SELECT emp_id FROM a), c AS (SELECT emp_id FROM b) SELECT emp_id FROM c"
+        self.assertEqual(validate_sql(ctes_3, SAMPLE_SCHEMA).referenced_tables, ["employees"])
+        ctes_4 = ctes_3.replace(" SELECT emp_id FROM c", ", d AS (SELECT emp_id FROM c) SELECT emp_id FROM d")
+        with self.assertRaises(SQLValidationError) as ctx_c:
+            validate_sql(ctes_4, SAMPLE_SCHEMA)
+        self.assertEqual(ctx_c.exception.code, "RESOURCE_LIMIT_CTES")
+
+        # 3 scalar subqueries allowed, 4 rejected
+        sub_3 = "SELECT emp_id FROM employees WHERE emp_id IN (SELECT emp_id FROM employees) AND emp_id IN (SELECT emp_id FROM employees) AND emp_id IN (SELECT emp_id FROM employees)"
+        self.assertEqual(validate_sql(sub_3, SAMPLE_SCHEMA).referenced_tables, ["employees"])
+        sub_4 = sub_3 + " AND emp_id IN (SELECT emp_id FROM employees)"
+        with self.assertRaises(SQLValidationError) as ctx_s:
+            validate_sql(sub_4, SAMPLE_SCHEMA)
+        self.assertEqual(ctx_s.exception.code, "RESOURCE_LIMIT_SUBQUERIES")
+
+        # Exact 8000 char boundary & ABSOLUTE_MAX_ROWS=500 clamp & invalid limits
+        base_q = "SELECT emp_id FROM employees"
+        suffix_q = " LIMIT 10"
+        pad_8000 = base_q + (" " * (8000 - len(base_q) - len(suffix_q))) + suffix_q
+        self.assertEqual(len(pad_8000), 8000)
+        self.assertEqual(validate_sql(pad_8000, SAMPLE_SCHEMA).effective_limit, 10)
+        pad_8001 = base_q + (" " * (8001 - len(base_q) - len(suffix_q))) + suffix_q
+        self.assertEqual(len(pad_8001), 8001)
+        with self.assertRaises(SQLValidationError) as ctx_len:
+            validate_sql(pad_8001, SAMPLE_SCHEMA)
+        self.assertEqual(ctx_len.exception.code, "SQL_TOO_LONG")
+        self.assertEqual(validate_sql("SELECT emp_id FROM employees", SAMPLE_SCHEMA, max_rows=9999).effective_limit, 500)
+        for bad_lim in ("SELECT emp_id FROM employees LIMIT 0", "SELECT emp_id FROM employees LIMIT -1", "SELECT emp_id FROM employees LIMIT 1.5"):
+            with self.assertRaises(SQLValidationError) as ctx_l:
+                validate_sql(bad_lim, SAMPLE_SCHEMA)
+            self.assertEqual(ctx_l.exception.code, "INVALID_LIMIT")
+
+        # Additional adversarial & param edge cases (NUL byte, bad param container, Decimal NaN, GLOB/SIMILAR TO unbound literal, CTE SELECT *)
+        for bad_sql, bad_params, expected_code in [
+            ("SELECT emp_id FROM employees\x00", None, "INVALID_SQL_CHAR"),
+            ("SELECT emp_id FROM employees WHERE emp_id = ?", "EMP-1", "INVALID_PARAMS"),
+            ("SELECT emp_id FROM employees WHERE emp_id = ?", {"id": "EMP-1"}, "INVALID_PARAMS"),
+            ("SELECT payout_id FROM payouts WHERE net_inr > ?", [Decimal("NaN")], "INVALID_PARAM_VALUE"),
+            ("SELECT payout_id FROM payouts WHERE net_inr > ?", [float("inf")], "INVALID_PARAM_VALUE"),
+            ("SELECT emp_id FROM employees WHERE emp_id GLOB 'EMP*'", None, "UNBOUND_FILTER_LITERAL"),
+            ("SELECT emp_id FROM employees WHERE emp_id SIMILAR TO 'EMP.*'", None, "UNAUTHORIZED_FUNCTION"),
+            ("WITH a AS (SELECT * FROM employees) SELECT emp_id FROM a", None, "SELECT_STAR_PROHIBITED"),
+        ]:
+            with self.subTest(bad_sql=bad_sql):
+                with self.assertRaises(SQLValidationError) as ctx_a:
+                    validate_sql(bad_sql, SAMPLE_SCHEMA, params=bad_params)
+                self.assertEqual(ctx_a.exception.code, expected_code)
+
+        # Valid semicolon at end & semicolon inside param value & finite Decimal param
+        semi_v = validate_sql("SELECT emp_id FROM employees WHERE emp_id = ?;", SAMPLE_SCHEMA, params=["A;B"])
+        self.assertEqual(semi_v.params, ["A;B"])
+        dec_v = validate_sql("SELECT payout_id FROM payouts WHERE net_inr > ?", SAMPLE_SCHEMA, params=[Decimal("12.34")])
+        self.assertEqual(dec_v.params, ["12.34"])
 
 
 @unittest.skipUnless(is_duckdb_available(), "duckdb package unavailable")
@@ -264,6 +339,64 @@ class TestDivision3IntegrationWithDuckDB(unittest.TestCase):
         self.assertTrue(repaired["success"])
         self.assertEqual(len(calls), 2)
         self.assertEqual(repaired["query_metadata"]["repair_attempts"], 1)
+
+        # Exhaustive repair cap + empty question + deterministic October 2026 positive aggregation vs raw SQLite
+        empty_q = query_sql(self.store, "   ", sqlite_path=REAL_DB)
+        self.assertFalse(empty_q["success"])
+        self.assertEqual(empty_q["error"]["code"], "EMPTY_QUESTION")
+
+        def always_star(_q: str, _c: list, _e: str | None) -> tuple[str, list]:
+            return "SELECT * FROM employees", []
+
+        exhausted = query_sql(
+            self.store,
+            "List employees",
+            max_repairs=1,
+            generator_fn=always_star,
+            sqlite_path=REAL_DB,
+        )
+        self.assertFalse(exhausted["success"])
+        self.assertEqual(exhausted["query_metadata"]["repair_attempts"], 1)
+        self.assertEqual(exhausted["error"]["code"], "SELECT_STAR_PROHIBITED")
+
+        # Positive October 2026 transaction aggregation verified directly against raw SQLite (?mode=ro)
+        sconn = sqlite3.connect(f"{REAL_DB.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            exp_oct_cnt, exp_oct_sum = sconn.execute(
+                "SELECT COUNT(*), SUM(amount_inr) FROM transactions "
+                "WHERE created_at >= '2026-10-01T00:00:00Z' AND created_at < '2026-11-01T00:00:00Z'"
+            ).fetchone()
+        finally:
+            sconn.close()
+        self.assertEqual(exp_oct_cnt, 1269)
+        self.assertAlmostEqual(exp_oct_sum, 5542757.0, places=2)
+
+        oct_res = query_sql(
+            self.store,
+            "How many transactions happened in October 2026 and total amount?",
+            sqlite_path=REAL_DB,
+        )
+        self.assertTrue(oct_res["success"], msg=str(oct_res.get("error")))
+        self.assertEqual(oct_res["source_references"], [])
+        self.assertEqual(oct_res["data"]["rows"][0]["record_count"], exp_oct_cnt)
+        self.assertAlmostEqual(oct_res["data"]["rows"][0]["total_amount_inr"], exp_oct_sum, places=2)
+        self.assertEqual(oct_res["provenance"]["aggregate_provenance"]["contributing_record_count"], exp_oct_cnt)
+
+        # Deterministic repair branch via plan_and_validate_nl_sql (single-card SELECT * -> explicit columns)
+        emp_cards = select_relevant_schema_cards(
+            build_schema_cards_from_duckdb(self.store, sqlite_path=REAL_DB),
+            tables=["employees"],
+            max_cards=1,
+        )
+        with mock.patch(
+            "core.structured.nl2sql._deterministic_sql_generator",
+            return_value=("SELECT * FROM employees WHERE department = ?", ["Finance"]),
+        ):
+            auto_rep = plan_and_validate_nl_sql("List employees in Finance", emp_cards, max_cards=1)
+        self.assertTrue(auto_rep.success)
+        self.assertEqual(auto_rep.repair_attempts, 1)
+        self.assertIsNotNone(auto_rep.validated_sql)
+        self.assertNotIn("*", auto_rep.validated_sql.normalized_sql)
 
     def test_real_duckdb_timeout_interruption_and_concurrent_isolation(self) -> None:
         from concurrent.futures import ThreadPoolExecutor

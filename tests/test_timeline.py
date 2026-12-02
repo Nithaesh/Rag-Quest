@@ -312,3 +312,83 @@ class TestTimelineRealDataset(unittest.TestCase):
         ]
         self.assertGreaterEqual(len(unparsed_payouts), 1)
         self.assertEqual(unparsed_payouts[0]["timestamp_status"], "missing")
+
+    def test_exhaustive_div4_pagination_beyond_200_alias_dedup_and_bounds(self) -> None:
+        # Multi-entity live query exceeding BOTH default limit=200 AND max limit=500
+        page1 = build_entity_timeline(
+            ["EMP-001", "emp-001", "U-001", "CR-601", "CR-101", "EMP-020"],
+            store=self.store,
+            logs_dir=LOGS_DIR,
+            emails_dir=EMAILS_DIR,
+            slack_dir=SLACK_DIR,
+            limit=200,
+            offset=0,
+        )
+        # Canonical alias consolidation: resolved_target_ids & entity_profiles must NOT contain duplicates
+        self.assertEqual(page1.resolved_target_ids, ["EMP-001", "CR-601", "CR-101", "EMP-020"])
+        self.assertEqual(
+            [p["entity_id"] for p in page1.entity_profiles],
+            ["EMP-001", "CR-601", "CR-101", "EMP-020"],
+        )
+
+        total = page1.total_matched_chronological
+        self.assertGreater(total, 500)
+        self.assertTrue(page1.truncated)
+        self.assertEqual(page1.returned_count, 200)
+
+        # Page through all records in chunks of 200 and verify zero skips, zero overlaps, full order preservation
+        collected = list(page1.events)
+        next_off = 200
+        while next_off < total:
+            pg = build_entity_timeline(
+                ["EMP-001", "CR-601", "CR-101", "EMP-020"],
+                store=self.store,
+                logs_dir=LOGS_DIR,
+                emails_dir=EMAILS_DIR,
+                slack_dir=SLACK_DIR,
+                limit=200,
+                offset=next_off,
+            )
+            collected.extend(pg.events)
+            self.assertEqual(pg.truncated, (next_off + len(pg.events)) < total)
+            next_off += 200
+
+        self.assertEqual(len(collected), total)
+        self.assertEqual(
+            len({(ev.source_locator, ev.event_type, ev.timestamp_raw) for ev in collected}),
+            total,
+        )
+        all_ts = [ev.timestamp_utc for ev in collected]
+        self.assertEqual(all_ts, sorted(all_ts))
+
+        # Clamp limit=9999 -> 500, and offset beyond end -> empty page
+        capped = build_entity_timeline(
+            ["EMP-001", "CR-601", "CR-101", "EMP-020"],
+            store=self.store,
+            logs_dir=LOGS_DIR,
+            emails_dir=EMAILS_DIR,
+            slack_dir=SLACK_DIR,
+            limit=9999,
+            offset=0,
+        )
+        self.assertEqual(capped.limit, 500)
+        self.assertEqual(capped.returned_count, 500)
+        self.assertTrue(capped.truncated)
+
+        beyond = build_entity_timeline(
+            ["EMP-001", "CR-601", "CR-101", "EMP-020"],
+            store=self.store,
+            logs_dir=LOGS_DIR,
+            emails_dir=EMAILS_DIR,
+            slack_dir=SLACK_DIR,
+            limit=200,
+            offset=total + 50,
+        )
+        self.assertEqual(beyond.events, [])
+        self.assertEqual(beyond.returned_count, 0)
+        self.assertFalse(beyond.truncated)
+
+        # Empty entity_ids request handled cleanly
+        empty_tl = build_entity_timeline(["", "   "], store=self.store)
+        self.assertEqual(empty_tl.events, [])
+        self.assertEqual(empty_tl.total_matched_chronological, 0)

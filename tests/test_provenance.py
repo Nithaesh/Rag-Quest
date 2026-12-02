@@ -146,3 +146,42 @@ class TestProvenanceIntegrationWithDivision3(unittest.TestCase):
         self.assertEqual(div5_prov.contributing_record_count, 233)
         self.assertTrue(div5_prov.contributing_keys_truncated)
         self.assertEqual(div5_prov.snapshot["snapshot_status"], "verified_snapshot")
+
+    def test_exhaustive_div5_provenance_redaction_pagination_and_decimal_errors(self) -> None:
+        # 1. Parameter redaction via sensitive param_names and string markers
+        redacted = sanitize_parameters(
+            ["safe-val", "my-api-secret", "Bearer tok123", Decimal("42.50")],
+            param_names=["emp_id", "api_key", "query_param", "amount_inr"],
+        )
+        self.assertEqual(redacted, ["safe-val", "<REDACTED>", "<REDACTED>", "42.50"])
+        self.assertEqual(sanitize_parameters(None), [])
+
+        # 2. Pagination past end of keys -> empty slice & truncated=False
+        tail_past = build_derivation_provenance(
+            exact_sql="SELECT txn_id FROM transactions",
+            contributing_record_count=5,
+            contributing_primary_keys=[f"[SQL: transactions:TXN-{i}]" for i in range(5)],
+            keys_limit=2,
+            keys_offset=10,
+        )
+        self.assertEqual(tail_past.contributing_primary_keys, [])
+        self.assertFalse(tail_past.contributing_keys_truncated)
+
+        # 3. Empty rows -> empty_result both for detail query and aggregate query
+        empty_agg = build_derivation_provenance(
+            exact_sql="SELECT COUNT(*) AS c FROM transactions WHERE 1=0",
+            rows=[],
+            is_aggregate=True,
+        )
+        self.assertEqual(empty_agg.result_type, "empty_result")
+        self.assertEqual(empty_agg.snapshot["snapshot_status"], "snapshot_missing")
+
+        # 4. Decimal arithmetic rejects NaN/Infinity/garbage and handles all-None average
+        self.assertEqual(decimal_sum([None, Decimal("1.25"), "2.75"]), "4.00")
+        self.assertIsNone(decimal_avg([None, None]))
+        with self.assertRaises(ValueError):
+            decimal_sum([Decimal("NaN")])
+        with self.assertRaises(ValueError):
+            decimal_avg(["not-a-number"])
+        with self.assertRaises(ValueError):
+            decimal_avg([Decimal("Infinity")])

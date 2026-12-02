@@ -22,13 +22,158 @@ EXPECTED_CATEGORIES: tuple[str, ...] = (
 )
 
 _SQLITE_MAGIC = b"SQLite format 3\x00"
-_ISO_UTC_PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\b")
-_ISO_DATE_LIKE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)?$")
+_ISO_DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_ISO_TS_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$"
+)
 _BRACKET_TAG_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\s+\[([A-Z0-9_]+)\]")
 _KV_TOKEN_RE = re.compile(r"\b([a-zA-Z_][a-zA-Z0-9_]*)=([^\s]+)")
 _PDF_COUNT_RE = re.compile(rb"/Type\s*/Pages\b[^>]*/Count\s+(\d+)")
 _PDF_COUNT_ALT_RE = re.compile(rb"/Count\s+(\d+)\s*/Type\s*/Pages\b")
 _PDF_PAGE_RE = re.compile(rb"/Type\s*/Page(?![sA-Za-z])")
+
+
+def _is_timestamp_field_name(name: str) -> bool:
+    """Identify timestamp/date field names without false-matching words like 'updated_by'."""
+    low = name.lower()
+    tokens = set(re.split(r"[^a-z0-9]+", low))
+    return (
+        bool(tokens & {"date", "time", "timestamp", "ts", "datetime"})
+        or low.endswith(("_at", "_ts", "_date", "_time", "_utc"))
+        or "timestamp" in low
+    )
+
+
+def _classify_iso_timestamp(raw: str) -> tuple[str, datetime | None]:
+    """Classify an ISO-like string without fabricating missing timezone information."""
+    s = raw.strip()
+    if _ISO_DATE_ONLY_RE.match(s):
+        try:
+            datetime.strptime(s, "%Y-%m-%d")
+        except ValueError:
+            return "invalid", None
+        return "date_only", None
+
+    if _ISO_TS_RE.match(s):
+        norm = f"{s[:-1]}+00:00" if s.endswith("Z") else s
+        try:
+            dt = datetime.fromisoformat(norm)
+        except ValueError:
+            return "invalid", None
+        if dt.tzinfo is not None:
+            return "aware", dt.astimezone(timezone.utc)
+        return "naive", None
+
+    return "invalid", None
+
+
+def _sql_type_family(declared_type: str) -> str:
+    """Normalize a declared SQLite column type into a coarse comparison family."""
+    up = (declared_type or "").upper()
+    if not up:
+        return ""
+    if "INT" in up:
+        return "integer"
+    if any(tok in up for tok in ("CHAR", "CLOB", "TEXT", "STR")):
+        return "text"
+    if any(tok in up for tok in ("REAL", "FLOA", "DOUB", "NUM", "DEC")):
+        return "numeric"
+    if "BLOB" in up:
+        return "blob"
+    return up.split("(")[0].strip().lower()
+
+
+def _summarize_timestamp_stats(
+    field_label: str,
+    values: list[str],
+    *,
+    missing_or_null: int = 0,
+    total_count: int = 0,
+    is_sqlite: bool = False,
+) -> tuple[dict[str, Any], list[str]]:
+    """Summarize UTC/offset, timezone-naive, date-only, and invalid timestamps."""
+    aware_pairs: list[tuple[datetime, str]] = []
+    naive_count = 0
+    date_only_count = 0
+    invalid_count = 0
+
+    for val in values:
+        kind, utc_dt = _classify_iso_timestamp(val)
+        if kind == "aware" and utc_dt is not None:
+            aware_pairs.append((utc_dt, val))
+        elif kind == "naive":
+            naive_count += 1
+        elif kind == "date_only":
+            date_only_count += 1
+        else:
+            invalid_count += 1
+
+    aware_pairs.sort(key=lambda item: item[0])
+    min_val = aware_pairs[0][1] if aware_pairs else None
+    max_val = aware_pairs[-1][1] if aware_pairs else None
+
+    kinds_present = sum(
+        1 for c in (len(aware_pairs), naive_count, date_only_count, invalid_count) if c > 0
+    )
+    if invalid_count == 0 and naive_count == 0 and date_only_count == 0 and aware_pairs:
+        tz_status = "timezone_aware_only"
+    elif naive_count > 0 and not aware_pairs and date_only_count == 0 and invalid_count == 0:
+        tz_status = "ambiguous_naive_only"
+    elif date_only_count > 0 and not aware_pairs and naive_count == 0 and invalid_count == 0:
+        tz_status = "date_only"
+    elif kinds_present > 1:
+        tz_status = "mixed_or_ambiguous"
+    elif not values and missing_or_null > 0:
+        tz_status = "missing_only"
+    else:
+        tz_status = "invalid_or_empty"
+
+    warnings: list[str] = []
+    if invalid_count > 0:
+        if is_sqlite:
+            warnings.append(f"Column '{field_label}' has {invalid_count} non-ISO timestamp value(s).")
+        else:
+            warnings.append(f"Timestamp field '{field_label}' has {invalid_count} invalid format value(s).")
+    if naive_count > 0:
+        warnings.append(
+            f"Timestamp field '{field_label}' has {naive_count} timezone-naive value(s) "
+            "(ambiguous timezone; not normalized to UTC)."
+        )
+    if date_only_count > 0:
+        warnings.append(
+            f"Timestamp field '{field_label}' has {date_only_count} date-only value(s) "
+            "without time/timezone (ambiguous granularity)."
+        )
+    if not is_sqlite and missing_or_null > 0:
+        warnings.append(
+            f"Timestamp field '{field_label}' is missing/null in {missing_or_null} of {total_count} record(s)."
+        )
+
+    if is_sqlite:
+        iso_like = bool(aware_pairs and invalid_count == 0 and naive_count == 0 and date_only_count == 0)
+        stats: dict[str, Any] = {
+            "column": field_label.split(".", 1)[-1],
+            "min": min_val,
+            "max": max_val,
+            "valid_iso_count": len(aware_pairs),
+            "invalid_iso_count": invalid_count,
+            "ambiguous_naive_count": naive_count,
+            "date_only_count": date_only_count,
+            "timezone_status": tz_status,
+            "iso_like": iso_like,
+        }
+    else:
+        stats = {
+            "min": min_val,
+            "max": max_val,
+            "valid_count": len(aware_pairs),
+            "missing_or_null_count": missing_or_null,
+            "invalid_format_count": invalid_count,
+            "ambiguous_naive_count": naive_count,
+            "date_only_count": date_only_count,
+            "timezone_status": tz_status,
+        }
+    return stats, warnings
 
 
 def _rel_posix(path: Path, root: Path) -> str:
@@ -59,7 +204,7 @@ def _is_mostly_text(sample: bytes) -> bool:
     if b"\x00" in sample:
         return False
     try:
-        sample.decode("utf-8")
+        sample.decode("utf-8-sig")
         return True
     except UnicodeDecodeError:
         return False
@@ -194,6 +339,9 @@ def detect_file_format(file_path: Path) -> dict[str, Any]:
         try:
             with zipfile.ZipFile(file_path, "r") as zf:
                 has_doc = "word/document.xml" in zf.namelist()
+                if has_doc:
+                    with zf.open("word/document.xml") as doc_fh:
+                        doc_fh.read(4096)
             return {
                 "extension": ext,
                 "size_bytes": size,
@@ -203,7 +351,7 @@ def detect_file_format(file_path: Path) -> dict[str, Any]:
                 "parseable": has_doc,
                 "warning": None if has_doc else "ZIP archive lacks word/document.xml.",
             }
-        except (zipfile.BadZipFile, OSError) as exc:
+        except (zipfile.BadZipFile, OSError, zlib.error) as exc:
             return {
                 "extension": ext,
                 "size_bytes": size,
@@ -216,7 +364,7 @@ def detect_file_format(file_path: Path) -> dict[str, Any]:
 
     if ext in {".json", ".jsonl"}:
         try:
-            text = file_path.read_text(encoding="utf-8")
+            text = file_path.read_text(encoding="utf-8-sig")
         except UnicodeDecodeError as exc:
             return {
                 "extension": ext,
@@ -249,11 +397,24 @@ def detect_file_format(file_path: Path) -> dict[str, Any]:
         }
 
     if ext == ".csv":
+        if b"\x00" in head:
+            return {
+                "extension": ext,
+                "size_bytes": size,
+                "is_empty": False,
+                "readable": True,
+                "detected_format": "malformed_csv",
+                "parseable": False,
+                "warning": "CSV file contains binary NUL byte(s).",
+            }
         try:
-            with file_path.open("r", encoding="utf-8", newline="") as fh:
+            with file_path.open("r", encoding="utf-8-sig", newline="") as fh:
                 reader = csv.reader(fh)
                 header = next(reader, None)
-            has_header = bool(header and any(cell.strip() for cell in header))
+                has_header = bool(header and any(cell.strip() for cell in header))
+                if has_header:
+                    for _ in reader:
+                        pass
             return {
                 "extension": ext,
                 "size_bytes": size,
@@ -295,8 +456,18 @@ def detect_file_format(file_path: Path) -> dict[str, Any]:
             }
 
     if ext in {".log", ".md", ".txt"}:
+        if b"\x00" in head:
+            return {
+                "extension": ext,
+                "size_bytes": size,
+                "is_empty": False,
+                "readable": True,
+                "detected_format": "unknown_binary",
+                "parseable": False,
+                "warning": f"Text file extension '{ext}' contains binary NUL byte(s).",
+            }
         try:
-            file_path.read_text(encoding="utf-8")
+            file_path.read_text(encoding="utf-8-sig")
             fmt = {".log": "text_log", ".md": "markdown", ".txt": "plain_text"}[ext]
             return {
                 "extension": ext,
@@ -368,28 +539,18 @@ def _profile_sqlite_table(cur: sqlite3.Cursor, table_name: str) -> tuple[dict[st
             pk_cols.append((int(pk_pos), cname))
 
         lower_name = cname.lower()
-        if lower_name.endswith(("_at", "_ts", "_date")) or "time" in lower_name or "date" in lower_name:
+        if _is_timestamp_field_name(cname):
             non_null_vals = [
                 str(r[0])
                 for r in cur.execute(f"SELECT {q_col} FROM {quoted} WHERE {q_col} IS NOT NULL").fetchall()
             ]
-            valid_iso = [v for v in non_null_vals if _ISO_DATE_LIKE_RE.match(v)]
-            invalid_iso_count = len(non_null_vals) - len(valid_iso)
-            iso_like = bool(non_null_vals and invalid_iso_count == 0)
-            if valid_iso and invalid_iso_count > 0:
-                warnings.append(
-                    f"Column '{table_name}.{cname}' has {invalid_iso_count} non-ISO timestamp value(s)."
-                )
-            datetime_candidates.append(
-                {
-                    "column": cname,
-                    "min": min(valid_iso) if valid_iso else None,
-                    "max": max(valid_iso) if valid_iso else None,
-                    "valid_iso_count": len(valid_iso),
-                    "invalid_iso_count": invalid_iso_count,
-                    "iso_like": iso_like,
-                }
+            ts_stats, ts_warns = _summarize_timestamp_stats(
+                f"{table_name}.{cname}",
+                non_null_vals,
+                is_sqlite=True,
             )
+            warnings.extend(ts_warns)
+            datetime_candidates.append(ts_stats)
         if any(tok in lower_name for tok in ("inr", "amount", "fee", "gross", "net", "pct")):
             amount_candidates.append(cname)
 
@@ -475,15 +636,21 @@ def _profile_sqlite_table(cur: sqlite3.Cursor, table_name: str) -> tuple[dict[st
 def _discover_sqlite_relationships(
     cur: sqlite3.Cursor, tables: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Distinguish declared, empirically verified, and candidate relationships."""
+    """Distinguish declared, empirically verified, and candidate relationships safely."""
     relationships: list[dict[str, Any]] = []
     pk_by_table = {t["name"]: t["primary_key"] for t in tables}
+    col_types_by_table = {
+        t["name"]: {c["name"]: c["declared_type"] for c in t["columns"]} for t in tables
+    }
     declared_pairs: set[tuple[str, str, str, str]] = set()
+    declared_colsets: set[tuple[str, tuple[str, ...], str, tuple[str, ...]]] = set()
 
     for t in tables:
+        grouped: dict[str, list[tuple[str, str]]] = {}
         for fk in t["declared_foreign_keys"]:
             pair = (t["name"], fk["from_column"], fk["to_table"], fk["to_column"])
             declared_pairs.add(pair)
+            grouped.setdefault(fk["to_table"], []).append((fk["from_column"], fk["to_column"]))
             relationships.append(
                 {
                     "from_table": t["name"],
@@ -493,8 +660,18 @@ def _discover_sqlite_relationships(
                     "category": "declared",
                 }
             )
+        for target_tbl, cols in grouped.items():
+            declared_colsets.add(
+                (
+                    t["name"],
+                    tuple(sorted(fc for fc, _ in cols)),
+                    target_tbl,
+                    tuple(sorted(tc for _, tc in cols)),
+                )
+            )
 
     for t in tables:
+        t_col_types = col_types_by_table[t["name"]]
         for col in t["columns"]:
             cname = col["name"]
             if cname in t["primary_key"] or not (cname.endswith("_id") or cname.endswith("_by")):
@@ -516,22 +693,91 @@ def _discover_sqlite_relationships(
                 non_null = cur.execute(
                     f"SELECT COUNT(*) FROM {qt} WHERE {qc} IS NOT NULL"
                 ).fetchone()[0]
+                if non_null == 0:
+                    continue
                 matched = cur.execute(
                     f"SELECT COUNT(*) FROM {qt} a WHERE a.{qc} IS NOT NULL "
                     f"AND EXISTS (SELECT 1 FROM {qtt} b WHERE b.{qtp} = a.{qc})"
                 ).fetchone()[0]
-                category = "empirical" if (non_null > 0 and matched == non_null) else "candidate"
-                relationships.append(
-                    {
-                        "from_table": t["name"],
-                        "from_column": cname,
-                        "to_table": target_table,
-                        "to_column": target_pk,
-                        "category": category,
-                        "matched_rows": int(matched),
-                        "non_null_rows": int(non_null),
-                    }
+                if matched == 0:
+                    continue
+
+                src_dtype = t_col_types.get(cname, "")
+                dst_dtype = col_types_by_table[target_table].get(target_pk, "")
+                src_fam = _sql_type_family(src_dtype)
+                dst_fam = _sql_type_family(dst_dtype)
+                type_compatible = (not src_fam) or (not dst_fam) or (src_fam == dst_fam)
+
+                category = (
+                    "empirical"
+                    if (type_compatible and non_null > 0 and matched == non_null)
+                    else "candidate"
                 )
+                rel_entry: dict[str, Any] = {
+                    "from_table": t["name"],
+                    "from_column": cname,
+                    "to_table": target_table,
+                    "to_column": target_pk,
+                    "category": category,
+                    "matched_rows": int(matched),
+                    "non_null_rows": int(non_null),
+                    "type_compatible": type_compatible,
+                }
+                if not type_compatible:
+                    rel_entry["type_mismatch"] = f"{src_dtype or '(untyped)'} vs {dst_dtype or '(untyped)'}"
+                relationships.append(rel_entry)
+
+        # Detect undeclared composite-key relationships when child holds all target PK column names
+        for target_table, target_pks in pk_by_table.items():
+            if t["name"] == target_table or len(target_pks) <= 1:
+                continue
+            if not set(target_pks).issubset(t_col_types.keys()):
+                continue
+            if t["primary_key"] == target_pks and (t["name"], target_pks[0]) == (target_table, target_pks[0]):
+                continue
+            sig = (t["name"], tuple(sorted(target_pks)), target_table, tuple(sorted(target_pks)))
+            if sig in declared_colsets:
+                continue
+            qt = f'"{t["name"].replace(chr(34), chr(34) * 2)}"'
+            qtt = f'"{target_table.replace(chr(34), chr(34) * 2)}"'
+            not_null_pred = " AND ".join(
+                f'"{c.replace(chr(34), chr(34) * 2)}" IS NOT NULL' for c in target_pks
+            )
+            a_not_null_pred = " AND ".join(
+                f'a."{c.replace(chr(34), chr(34) * 2)}" IS NOT NULL' for c in target_pks
+            )
+            join_pred = " AND ".join(
+                f'b."{c.replace(chr(34), chr(34) * 2)}" = a."{c.replace(chr(34), chr(34) * 2)}"'
+                for c in target_pks
+            )
+            non_null = cur.execute(f"SELECT COUNT(*) FROM {qt} WHERE {not_null_pred}").fetchone()[0]
+            if non_null == 0:
+                continue
+            matched = cur.execute(
+                f"SELECT COUNT(*) FROM {qt} a WHERE {a_not_null_pred} "
+                f"AND EXISTS (SELECT 1 FROM {qtt} b WHERE {join_pred})"
+            ).fetchone()[0]
+            if matched == 0:
+                continue
+            all_compat = all(
+                (not _sql_type_family(t_col_types.get(c, "")))
+                or (not _sql_type_family(col_types_by_table[target_table].get(c, "")))
+                or (_sql_type_family(t_col_types.get(c, "")) == _sql_type_family(col_types_by_table[target_table].get(c, "")))
+                for c in target_pks
+            )
+            relationships.append(
+                {
+                    "from_table": t["name"],
+                    "from_columns": list(target_pks),
+                    "to_table": target_table,
+                    "to_columns": list(target_pks),
+                    "is_composite": True,
+                    "category": "empirical" if (all_compat and matched == non_null) else "candidate",
+                    "matched_rows": int(matched),
+                    "non_null_rows": int(non_null),
+                    "type_compatible": all_compat,
+                }
+            )
     return relationships
 
 
@@ -611,36 +857,24 @@ def _summarize_json_records(records: list[Any]) -> dict[str, Any]:
     ts_warnings: list[str] = []
 
     for key in keys:
-        low = key.lower()
-        if low.endswith(("_utc", "_at", "_ts")) or low in {"timestamp", "thread_ts"}:
-            valid_vals: list[str] = []
+        if _is_timestamp_field_name(key):
+            non_null_strs: list[str] = []
             missing_or_null = 0
-            invalid_fmt = 0
             for r in dict_records:
                 if key not in r or r[key] is None or r[key] == "":
                     missing_or_null += 1
                 else:
-                    s_val = str(r[key])
-                    if _ISO_DATE_LIKE_RE.match(s_val):
-                        valid_vals.append(s_val)
-                    else:
-                        invalid_fmt += 1
-            ts_ranges[key] = {
-                "min": min(valid_vals) if valid_vals else None,
-                "max": max(valid_vals) if valid_vals else None,
-                "valid_count": len(valid_vals),
-                "missing_or_null_count": missing_or_null,
-                "invalid_format_count": invalid_fmt,
-                "total_records": len(dict_records),
-            }
-            if invalid_fmt > 0:
-                ts_warnings.append(
-                    f"Timestamp field '{key}' has {invalid_fmt} invalid format value(s)."
-                )
-            if missing_or_null > 0:
-                ts_warnings.append(
-                    f"Timestamp field '{key}' is missing/null in {missing_or_null} of {len(dict_records)} record(s)."
-                )
+                    non_null_strs.append(str(r[key]))
+            stats, warns = _summarize_timestamp_stats(
+                key,
+                non_null_strs,
+                missing_or_null=missing_or_null,
+                total_count=len(dict_records),
+                is_sqlite=False,
+            )
+            stats["total_records"] = len(dict_records)
+            ts_ranges[key] = stats
+            ts_warnings.extend(warns)
         if key == "id" or key.endswith("_id"):
             vals = [r[key] for r in dict_records if r.get(key) is not None and not isinstance(r[key], (list, dict))]
             if vals:
@@ -663,7 +897,7 @@ def inspect_structured_file(
     fmt = fmt_info["detected_format"]
 
     if fmt in {"json_array", "json_object", "jsonl"}:
-        text = file_path.read_text(encoding="utf-8")
+        text = file_path.read_text(encoding="utf-8-sig")
         if fmt == "jsonl":
             records = [json.loads(ln) for ln in text.splitlines() if ln.strip()]
             summary = _summarize_json_records(records)
@@ -673,22 +907,26 @@ def inspect_structured_file(
             summary = _summarize_json_records(data)
         else:
             obj = json.loads(text)
-            summary = {"top_level_keys": sorted(obj.keys()), "record_count": 1, "warnings": []}
+            obj_summary = _summarize_json_records([obj])
+            summary = {
+                "top_level_keys": sorted(obj.keys()),
+                "record_count": 1,
+                "timestamp_ranges": obj_summary["timestamp_ranges"],
+                "id_field_stats": obj_summary["id_field_stats"],
+                "warnings": obj_summary["warnings"],
+            }
         summary["relative_path"] = rel_path
         summary["detected_format"] = fmt
         return summary
 
     if fmt == "csv":
-        with file_path.open("r", encoding="utf-8", newline="") as fh:
+        with file_path.open("r", encoding="utf-8-sig", newline="") as fh:
             reader = csv.DictReader(fh)
             fieldnames = list(reader.fieldnames or [])
             row_count = 0
-            ts_col_names = [
-                c for c in fieldnames if "time" in c.lower() or "date" in c.lower() or c.endswith(("_at", "_utc"))
-            ]
-            ts_valid: dict[str, list[str]] = {c: [] for c in ts_col_names}
+            ts_col_names = [c for c in fieldnames if _is_timestamp_field_name(c)]
+            ts_values: dict[str, list[str]] = {c: [] for c in ts_col_names}
             ts_missing: Counter[str] = Counter()
-            ts_invalid: Counter[str] = Counter()
             empty_counts: Counter[str] = Counter()
             for row in reader:
                 row_count += 1
@@ -696,33 +934,33 @@ def inspect_structured_file(
                     val = row.get(col)
                     if val is None or val == "":
                         empty_counts[col] += 1
-                        if col in ts_valid:
+                        if col in ts_values:
                             ts_missing[col] += 1
-                    elif col in ts_valid:
-                        if _ISO_DATE_LIKE_RE.match(val):
-                            ts_valid[col].append(val)
-                        else:
-                            ts_invalid[col] += 1
+                    elif col in ts_values:
+                        ts_values[col].append(str(val))
         csv_warnings: list[str] = []
         ts_ranges: dict[str, dict[str, Any]] = {}
         for c in ts_col_names:
-            vals = ts_valid[c]
-            ts_ranges[c] = {
-                "min": min(vals) if vals else None,
-                "max": max(vals) if vals else None,
-                "valid_count": len(vals),
-                "missing_or_null_count": int(ts_missing[c]),
-                "invalid_format_count": int(ts_invalid[c]),
-                "total_rows": row_count,
-            }
-            if ts_invalid[c] > 0:
-                csv_warnings.append(
-                    f"CSV timestamp column '{c}' has {ts_invalid[c]} invalid format value(s)."
-                )
-            if ts_missing[c] > 0:
-                csv_warnings.append(
-                    f"CSV timestamp column '{c}' is empty/null in {ts_missing[c]} of {row_count} row(s)."
-                )
+            stats, warns = _summarize_timestamp_stats(
+                c,
+                ts_values[c],
+                missing_or_null=int(ts_missing[c]),
+                total_count=row_count,
+                is_sqlite=False,
+            )
+            stats["total_rows"] = row_count
+            ts_ranges[c] = stats
+            for w in warns:
+                if "invalid format" in w:
+                    csv_warnings.append(
+                        f"CSV timestamp column '{c}' has {stats['invalid_format_count']} invalid format value(s)."
+                    )
+                elif "missing/null" in w:
+                    csv_warnings.append(
+                        f"CSV timestamp column '{c}' is empty/null in {stats['missing_or_null_count']} of {row_count} row(s)."
+                    )
+                else:
+                    csv_warnings.append(w)
         return {
             "relative_path": rel_path,
             "detected_format": "csv",
@@ -734,19 +972,23 @@ def inspect_structured_file(
         }
 
     if fmt == "text_log":
-        lines = file_path.read_text(encoding="utf-8").splitlines()
-        iso_count = 0
-        timestamps: list[str] = []
+        lines = file_path.read_text(encoding="utf-8-sig").splitlines()
+        aware_count = 0
+        naive_count = 0
+        aware_pairs: list[tuple[datetime, str]] = []
         kv_lines = 0
         kv_keys: set[str] = set()
         bracket_tags: Counter[str] = Counter()
         for line in lines:
             if not line.strip():
                 continue
-            ts_m = _ISO_UTC_PREFIX_RE.match(line)
-            if ts_m:
-                iso_count += 1
-                timestamps.append(ts_m.group(1))
+            first_tok = line.split(None, 1)[0]
+            ts_kind, utc_dt = _classify_iso_timestamp(first_tok)
+            if ts_kind == "aware" and utc_dt is not None:
+                aware_count += 1
+                aware_pairs.append((utc_dt, first_tok))
+            elif ts_kind == "naive":
+                naive_count += 1
             tag_m = _BRACKET_TAG_RE.match(line)
             if tag_m:
                 bracket_tags[tag_m.group(1)] += 1
@@ -755,12 +997,18 @@ def inspect_structured_file(
                 kv_lines += 1
                 for k, _ in tokens:
                     kv_keys.add(k)
+        aware_pairs.sort(key=lambda item: item[0])
         non_empty = sum(1 for ln in lines if ln.strip())
         line_style = "key_value" if kv_lines == non_empty else ("mixed_kv_and_prose" if kv_lines > 0 else "prose_or_syslog")
         log_warnings: list[str] = []
-        if iso_count < non_empty:
+        if naive_count > 0:
             log_warnings.append(
-                f"{non_empty - iso_count} of {non_empty} non-empty line(s) lack a leading ISO-8601 UTC timestamp."
+                f"{naive_count} of {non_empty} non-empty line(s) have timezone-naive leading timestamp(s) (ambiguous timezone)."
+            )
+        missing_or_bad = non_empty - aware_count - naive_count
+        if missing_or_bad > 0:
+            log_warnings.append(
+                f"{non_empty - aware_count} of {non_empty} non-empty line(s) lack a leading ISO-8601 UTC timestamp."
             )
         return {
             "relative_path": rel_path,
@@ -768,11 +1016,12 @@ def inspect_structured_file(
             "line_style": line_style,
             "line_count": len(lines),
             "non_empty_lines": non_empty,
-            "iso_utc_prefixed_lines": iso_count,
+            "iso_utc_prefixed_lines": aware_count,
+            "ambiguous_naive_lines": naive_count,
             "key_value_lines": kv_lines,
             "discovered_kv_keys": sorted(kv_keys),
             "bracket_tags": dict(bracket_tags),
-            "timestamp_range": {"min": min(timestamps), "max": max(timestamps)} if timestamps else None,
+            "timestamp_range": {"min": aware_pairs[0][1], "max": aware_pairs[-1][1]} if aware_pairs else None,
             "warnings": log_warnings,
         }
 
@@ -828,7 +1077,7 @@ def inspect_document_file(
         }
 
     if fmt in {"markdown", "plain_text"}:
-        lines = file_path.read_text(encoding="utf-8").splitlines()
+        lines = file_path.read_text(encoding="utf-8-sig").splitlines()
         info: dict[str, Any] = {
             "relative_path": rel_path,
             "detected_format": fmt,
@@ -895,6 +1144,17 @@ def profile_dataset(dataset_root: str | Path) -> dict[str, Any]:
                 db_prof = profile_sqlite_database(file_path, root)
                 sqlite_profiles.append(db_prof)
                 warnings.extend(f"{rel_path}: {w}" for w in db_prof.get("warnings", []))
+                if not db_prof.get("readable", False):
+                    format_counts["sqlite"] -= 1
+                    if format_counts["sqlite"] <= 0:
+                        del format_counts["sqlite"]
+                    format_counts["corrupt_sqlite"] += 1
+                    entry["detected_format"] = "corrupt_sqlite"
+                    entry["readable"] = False
+                    entry["parseable"] = False
+                    entry["warning"] = db_prof.get("error") or "Corrupt or unreadable SQLite database."
+                    if rel_path not in unreadable_files:
+                        unreadable_files.append(rel_path)
             elif fmt in {"csv", "json_array", "json_object", "jsonl", "text_log"}:
                 sf_prof = inspect_structured_file(file_path, fmt_info, root)
                 structured_profiles.append(sf_prof)
@@ -902,6 +1162,15 @@ def profile_dataset(dataset_root: str | Path) -> dict[str, Any]:
             elif fmt in {"pdf", "docx"} or (cat == "documents" and fmt in {"markdown", "plain_text"}):
                 document_profiles.append(inspect_document_file(file_path, fmt_info, root))
         except Exception as exc:
+            old_fmt = str(entry["detected_format"])
+            corrupt_fmt = f"corrupt_{old_fmt}"
+            format_counts[old_fmt] -= 1
+            if format_counts[old_fmt] <= 0:
+                del format_counts[old_fmt]
+            format_counts[corrupt_fmt] += 1
+            entry["detected_format"] = corrupt_fmt
+            entry["parseable"] = False
+            entry["warning"] = f"Unexpected profiling error: {exc}"
             warnings.append(f"{rel_path}: Unexpected profiling error: {exc}")
 
     return {

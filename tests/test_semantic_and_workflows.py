@@ -186,6 +186,9 @@ class TestStages1To3SemanticAndParity(unittest.TestCase):
             exp_q3_txns = sconn.execute(
                 "SELECT COUNT(*), SUM(amount_inr) FROM transactions WHERE created_at >= '2026-07-01T00:00:00Z' AND created_at < '2026-10-01T00:00:00Z'"
             ).fetchone()
+            exp_oct_txns = sconn.execute(
+                "SELECT COUNT(*), SUM(amount_inr) FROM transactions WHERE created_at >= '2026-10-01T00:00:00Z' AND created_at < '2026-11-01T00:00:00Z'"
+            ).fetchone()
             exp_fin_partner_payouts = sconn.execute(
                 "SELECT COUNT(*) FROM payouts p JOIN creators c ON p.creator_id=c.creator_id WHERE LOWER(p.status)='paid' AND LOWER(c.tier)='partner'"
             ).fetchone()[0]
@@ -223,10 +226,18 @@ class TestStages1To3SemanticAndParity(unittest.TestCase):
         self.assertTrue(q5["success"])
         self.assertEqual(q5["data"]["rows"][0]["record_count"], exp_sev1_cnt)
 
-        # 6. Date range (Q3 2026 transactions)
+        # 6. Date ranges: empty Q3 2026 AND positive October 2026 transactions against raw SQLite
         q6 = query_sql(self.store, "How many transactions happened in Q3 2026 and total amount?", sqlite_path=REAL_DB)
         self.assertTrue(q6["success"])
         self.assertEqual(q6["data"]["rows"][0]["record_count"], exp_q3_txns[0])
+        self.assertIsNone(q6["data"]["rows"][0]["total_amount_inr"])
+
+        self.assertEqual(exp_oct_txns[0], 1269)
+        self.assertAlmostEqual(exp_oct_txns[1], 5542757.0, places=2)
+        q6_oct = query_sql(self.store, "How many transactions happened in October 2026 and total amount?", sqlite_path=REAL_DB)
+        self.assertTrue(q6_oct["success"], msg=str(q6_oct.get("error")))
+        self.assertEqual(q6_oct["data"]["rows"][0]["record_count"], exp_oct_txns[0])
+        self.assertAlmostEqual(q6_oct["data"]["rows"][0]["total_amount_inr"], exp_oct_txns[1], places=2)
 
         # 7. Multiple filters (PAID + Partner creator tier on payouts)
         q7 = query_sql(self.store, "How many PAID payouts for Partner creators?", sqlite_path=REAL_DB)

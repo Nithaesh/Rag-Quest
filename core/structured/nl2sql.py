@@ -29,6 +29,18 @@ _ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z)?)\b")
 _TOP_N_RE = re.compile(r"\b(?:top|first|limit)\s+(\d+)\b", re.IGNORECASE)
 
 
+_MONTH_WINDOWS_2026: list[tuple[tuple[str, ...], str, str]] = [
+    (("q3",), "2026-07-01T00:00:00Z", "2026-10-01T00:00:00Z"),
+    (("q4",), "2026-10-01T00:00:00Z", "2027-01-01T00:00:00Z"),
+    (("july", "jul"), "2026-07-01T00:00:00Z", "2026-08-01T00:00:00Z"),
+    (("august", "aug"), "2026-08-01T00:00:00Z", "2026-09-01T00:00:00Z"),
+    (("september", "sept", "sep"), "2026-09-01T00:00:00Z", "2026-10-01T00:00:00Z"),
+    (("october", "oct"), "2026-10-01T00:00:00Z", "2026-11-01T00:00:00Z"),
+    (("november", "nov"), "2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z"),
+    (("december", "dec"), "2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z"),
+]
+
+
 @dataclass(frozen=True)
 class NL2SQLPlanResult:
     """Outcome of NL-to-SQL planning, validation, and bounded repair."""
@@ -195,13 +207,19 @@ def _deterministic_sql_generator(
                 params.append(sev)
                 break
 
-    # Date window filters (Q3 2026 or explicit ISO dates)
+    # Date window filters (quarters, month-year windows, or explicit ISO dates)
     date_col = primary_card.date_columns[0] if primary_card.date_columns else None
-    if date_col and "q3" in q_low:
+    matched_window: tuple[str, str] | None = None
+    if date_col:
+        for tokens, start_iso, end_iso in _MONTH_WINDOWS_2026:
+            if any(re.search(rf"\b{tok}\b", q_low) for tok in tokens):
+                matched_window = (start_iso, end_iso)
+                break
+    if date_col and matched_window is not None:
         where_clauses.append(f"t.{date_col} >= ?")
-        params.append("2026-07-01T00:00:00Z")
+        params.append(matched_window[0])
         where_clauses.append(f"t.{date_col} < ?")
-        params.append("2026-10-01T00:00:00Z")
+        params.append(matched_window[1])
     else:
         dates = _ISO_DATE_RE.findall(question)
         if date_col and len(dates) >= 2:

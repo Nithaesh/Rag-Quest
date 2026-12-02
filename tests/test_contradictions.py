@@ -176,3 +176,79 @@ class TestContradictionCandidates(unittest.TestCase):
         self.assertEqual(res.contradiction_candidates, [])
         self.assertEqual(len(res.unassessed_comparisons), 1)
         self.assertEqual(res.unassessed_comparisons[0].reason_code, "incompatible_unit")
+
+    def test_exhaustive_div5_store_over_500_records_not_truncated(self) -> None:
+        # Reproduces pre-fix truncation where EvidenceStore scans stopped at limit=500.
+        store = EvidenceStore(investigation_id="inv-over-500")
+        for i in range(520):
+            store.add(
+                make_source_evidence(
+                    source_type="sql",
+                    original_source_id=f"batch:R-{i:04d}",
+                    original_locator=f"[SQL: batch:R-{i:04d}]",
+                    content=f"record {i}",
+                    entity_ids=["CR-900"],
+                    structured_fields={
+                        "subject_key": "PAYOUT_BATCH_900",
+                        "status": "FAILED" if i == 515 else "PAID",
+                        "amount_inr": "1000.00",
+                    },
+                    timestamp_raw="2026-10-12T10:00:00Z",
+                )
+            )
+        scan = detect_contradiction_candidates(store)
+        self.assertEqual(len(scan.scanned_evidence_ids), 520)
+        self.assertGreater(len(scan.contradiction_candidates), 0)
+        self.assertTrue(
+            any(c.field_name == "status" and c.evidence_b_locator == "[SQL: batch:R-0515]" for c in scan.contradiction_candidates)
+        )
+
+    def test_exhaustive_div5_live_mwi_heterogeneous_contradiction_scan(self) -> None:
+        # Live MWI TXN-00013 has status=FAILED_REVERSAL in transactions vs status=SUCCESS in payment_gateway.csv
+        from pathlib import Path
+        import tempfile
+        from core.structured.duckdb_store import DuckDBStore, is_duckdb_available
+        from core.structured.tools import run_validated_sql, search_logs
+
+        if not is_duckdb_available():
+            self.skipTest("duckdb package unavailable")
+        root = Path(__file__).resolve().parents[1] / "data" / "raw" / "mwi_dataset"
+        real_db = root / "database" / "mwi_enterprise.db"
+        if not real_db.exists():
+            self.skipTest("Official MWI dataset not present")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            duck = DuckDBStore(Path(tmpdir) / "live_c8.duckdb")
+            duck.import_sqlite_database(real_db, project_root=Path(__file__).resolve().parents[1])
+            sql_res = run_validated_sql(
+                duck,
+                "SELECT txn_id, creator_id, amount_inr, status, created_at FROM transactions WHERE txn_id = ?",
+                params=["TXN-00013"],
+            )
+            self.assertTrue(sql_res["success"])
+            self.assertEqual(len(sql_res["data"]["rows"]), 1)
+
+            log_res = search_logs(
+                root / "logs",
+                query_text="TXN-00013",
+                log_files=["payment_gateway.csv"],
+            )
+            self.assertTrue(log_res["success"])
+            self.assertGreater(len(log_res["data"]["records"]), 0)
+
+            pool = EvidenceStore(investigation_id="inv-live-txn-00013")
+            pool.add_from_tool_response(sql_res)
+            pool.add_from_tool_response(log_res)
+
+            scan = detect_contradiction_candidates(pool)
+            self.assertGreaterEqual(len(scan.contradiction_candidates), 1)
+            status_cands = [
+                c
+                for c in scan.contradiction_candidates
+                if c.subject_key == "txn_id:TXN-00013" and c.field_name == "status"
+            ]
+            self.assertGreaterEqual(len(status_cands), 1)
+            self.assertEqual(status_cands[0].status, "candidate_contradiction")
+            self.assertFalse(status_cands[0].adjudicated)
+            vals = {status_cands[0].value_a, status_cands[0].value_b}
+            self.assertEqual(vals, {"FAILED_REVERSAL", "SUCCESS"})

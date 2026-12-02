@@ -288,3 +288,65 @@ class TestEntityResolutionAmbiguityAndConflicts(unittest.TestCase):
             tool_out = resolve_entity("U-12", store=duck, slack_dir=slack_dir, logs_dir=logs_dir, emails_dir=emails_dir)
             self.assertTrue(tool_out["success"])
             self.assertEqual(tool_out["data"]["resolved_entity_id"], "EMP-12")
+
+    def test_exhaustive_div4_false_merge_false_non_merge_weak_signals_and_record_types(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            duck, logs_dir, emails_dir, slack_dir = _build_synthetic_fixture(Path(tmp))
+
+            # Duplicate emp_id rows in SQLite must stay ambiguous, never auto-pick first row
+            conn = sqlite3.connect(Path(tmp) / "dup_pk.db")
+            conn.execute("CREATE TABLE employees (emp_id TEXT, name TEXT, role TEXT, department TEXT, email TEXT, manager_id TEXT, workstation_ip TEXT)")
+            conn.executemany(
+                "INSERT INTO employees VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    ("EMP-99", "Dup One", "Analyst", "Finance", "d1@mwi.in", None, "10.9.9.1"),
+                    ("EMP-99", "Dup Two", "Manager", "Finance", "d2@mwi.in", None, "10.9.9.2"),
+                ],
+            )
+            conn.commit()
+            conn.close()
+            dup_store = DuckDBStore(Path(tmp) / "dup_pk.duckdb")
+            dup_store.import_sqlite_database(Path(tmp) / "dup_pk.db")
+            dup_res = resolve_entity_records("EMP-99", store=dup_store, include_log_candidates=False)
+            self.assertEqual(dup_res.resolution_status, "ambiguous")
+            self.assertIsNone(dup_res.resolved_entity_id)
+
+            # Small max_candidates=1 on multi-identity display name MUST still report 'ambiguous' (not 'candidate')
+            ambig_capped = resolve_entity_records(
+                "Kiran Verma",
+                store=duck,
+                slack_dir=slack_dir,
+                include_log_candidates=False,
+                max_candidates=1,
+            )
+            self.assertEqual(ambig_capped.resolution_status, "ambiguous")
+            self.assertEqual(len(ambig_capped.candidate_matches), 1)
+            self.assertIsNone(ambig_capped.resolved_entity_id)
+
+            # Querying canonical EMP-14 directly resolves SQLite EMP-14 while surfacing email conflict warning
+            emp14 = resolve_entity_records("EMP-14", store=duck, slack_dir=slack_dir, include_log_candidates=False)
+            self.assertEqual(emp14.resolution_status, "resolved")
+            self.assertTrue(any("Email conflict" in w for w in emp14.ambiguity_details))
+
+            # Conflicting email lookup directly via Tier 2 email (Slack U-14 claims wrong.slack@mwi.in vs EMP-14 real.conflict@mwi.in)
+            em14 = resolve_entity_records("wrong.slack@mwi.in", store=duck, slack_dir=slack_dir, include_log_candidates=False)
+            self.assertEqual(em14.resolution_status, "conflict")
+            self.assertIsNone(em14.resolved_entity_id)
+
+            # Valid equivalent case/whitespace variations must NOT cause false non-merges across same identity
+            var1 = resolve_entity_records("  EMP-12 ", store=duck, slack_dir=slack_dir, include_log_candidates=False)
+            var2 = resolve_entity_records("u-12", store=duck, slack_dir=slack_dir, include_log_candidates=False)
+            self.assertEqual(var1.resolved_entity_id, var2.resolved_entity_id)
+
+            # Single-identity partial substring name stays candidate, never resolved; <3 char weak name returns unresolved
+            part_sub = resolve_entity_records("emp10", store=duck, include_log_candidates=False)
+            self.assertIn(part_sub.resolution_status, {"candidate", "unresolved"})
+            self.assertIsNone(part_sub.resolved_entity_id)
+            too_short = resolve_entity_records("Ki", store=duck, slack_dir=slack_dir, include_log_candidates=False)
+            self.assertEqual(too_short.resolution_status, "unresolved")
+
+            # Missing/unindexed Slack user with missing SQLite employee resolves only as slack_user
+            # Unrelated tool output missing dir tolerance
+            unres = resolve_entity_records("no_such_user@mwi.in", store=duck, include_log_candidates=False)
+            self.assertEqual(unres.resolution_status, "unresolved")
+            self.assertEqual(unres.classification, "not_found")

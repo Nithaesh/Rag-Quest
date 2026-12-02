@@ -29,8 +29,8 @@ No work on the next division begins until the current division's implementation,
 
 ## 3. Git Workflow & Dataset Protection
 
-- **Repository root:** `Developer B/` on local branch `main` (no remote configured or pushed without explicit approval).
-- **Commits:** Allowed only after division implementation, test execution, formal review, and explicit user approval. Never use destructive Git commands.
+- **Repository root:** `Developer B/` on branch `developer-b` tracking `origin/developer-b` (`https://github.com/Nithaesh/Rag-Quest.git`; pushes restricted to approved milestones and must not target `main` or other developers' branches).
+- **Commits:** Allowed only after division/release validation and explicit release-gate pass. Never use destructive Git commands.
 - **Read-only raw data:** `data/raw/mwi_dataset/` must never be modified, renamed, or committed.
 - **Excluded artefacts:** `.env`, `.venv/`, `data/raw/mwi_dataset/`, `data/profile/*`, `data/store/*`, `*.db`, `*.sqlite*`, `*.duckdb*`, and `*.log` must remain excluded in `.gitignore`.
 
@@ -38,7 +38,7 @@ No work on the next division begins until the current division's implementation,
 
 ## 4. Testing Policy
 
-- All divisions use synthetic test fixtures (`tests/`) that are never treated as real MWI evidence.
+- All divisions combine synthetic edge-case fixtures (which must never be treated as real MWI evidence) with independent read-only verification against `data/raw/mwi_dataset/`.
 - Tests must be run after the final edit of each division, with exact commands and observed counts reported honestly.
 - Profiler and ingestion outputs must never leak raw sensitive values (emails, IPs, message bodies) into summaries or committed files.
 

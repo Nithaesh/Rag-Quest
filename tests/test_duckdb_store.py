@@ -254,6 +254,70 @@ class TestDuckDBStoreAndSchema(unittest.TestCase):
                 counts = list(pool.map(run_q, targets))
             self.assertEqual(counts, [60, 120, 300, 2500] * 2)
 
+    @unittest.skipUnless(is_duckdb_available(), "duckdb package unavailable")
+    def test_exhaustive_div2_edge_types_null_order_missing_table_and_repeat_drop(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            src_db = tmp_dir / "complex.db"
+            conn = sqlite3.connect(src_db)
+            conn.executescript(
+                """
+                CREATE TABLE empty_tbl (id TEXT PRIMARY KEY, val INTEGER);
+                CREATE TABLE comp_tbl (a TEXT NOT NULL, b INTEGER NOT NULL, note TEXT, PRIMARY KEY (a, b));
+                INSERT INTO comp_tbl VALUES ('A', 2, 'two'), ('A', 1, NULL);
+                CREATE TABLE keyless_nulls (k TEXT, v REAL);
+                INSERT INTO keyless_nulls VALUES (NULL, 1.5), ('Z', NULL), ('A', 2.25);
+                CREATE TABLE "weird tbl" ("select" TEXT PRIMARY KEY, "has""q" BLOB);
+                INSERT INTO "weird tbl" VALUES ('R1', X'0102FF');
+                CREATE TABLE to_be_dropped (id TEXT PRIMARY KEY);
+                INSERT INTO to_be_dropped VALUES ('D1');
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            store = DuckDBStore(tmp_dir / "complex.duckdb")
+            store.import_sqlite_database(src_db, project_root=tmp_dir)
+            with store.connect(read_only=False) as dconn:
+                dconn.execute("CREATE TABLE unrelated_keep (x INTEGER)")
+                dconn.execute("INSERT INTO unrelated_keep VALUES (7)")
+
+            # Keyless table with NULLs + composite PK + weird quoted names + empty table must pass full cell parity
+            parity = store.verify_sqlite_parity(src_db)
+            self.assertTrue(parity["passed"], msg=str(parity["mismatches"]))
+            full_parity = store.verify_full_cell_parity(src_db)
+            self.assertTrue(full_parity["passed"], msg=str(full_parity["mismatches"]))
+
+            # Concurrent read-only stress (8 workers, 24 reads)
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                res = list(pool.map(lambda _: store.fetch_rows("SELECT COUNT(*) AS c FROM comp_tbl")[0]["c"], range(24)))
+            self.assertEqual(res, [2] * 24)
+
+            # Drop table in updated source SQLite and re-import; stale imported table must be cleaned, unrelated kept
+            conn2 = sqlite3.connect(src_db)
+            conn2.execute("DROP TABLE to_be_dropped")
+            conn2.commit()
+            conn2.close()
+            store.import_sqlite_database(src_db, project_root=tmp_dir)
+            self.assertNotIn("to_be_dropped", store.list_tables())
+            self.assertIn("unrelated_keep", store.list_tables())
+
+            # Deleting an imported table directly from DuckDB must make verify_full_cell_parity report passed=False cleanly
+            with store.connect(read_only=False) as dconn:
+                dconn.execute("DROP TABLE empty_tbl")
+            bad_full = store.verify_full_cell_parity(src_db)
+            self.assertFalse(bad_full["passed"])
+            self.assertTrue(any("empty_tbl" in m for m in bad_full["mismatches"]))
+
+            # Timestamp & type mapping edge cases
+            self.assertEqual(parse_utc_timestamp("bad-cal-2026-02-30").status, "invalid")
+            self.assertEqual(parse_utc_timestamp("").status, "missing")
+            self.assertEqual(sqlite_type_to_duckdb("BLOB"), "BLOB")
+            self.assertEqual(sqlite_type_to_duckdb("BOOLEAN"), "BOOLEAN")
+            self.assertEqual(sqlite_type_to_duckdb("NUMERIC(10,2)"), "VARCHAR")
+
 
 if __name__ == "__main__":
     unittest.main()

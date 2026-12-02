@@ -171,3 +171,50 @@ class TestLocatorVerification(unittest.TestCase):
             self.assertEqual(ok_comp.record["val"], "ok")
             nokey = verify_source_locator("[SQL: keyless_tbl:row1]", store=duck)
             self.assertEqual(nokey.verification_status, "unsupported")
+
+            # Wrong composite-key arity or empty component -> unsupported (not crash / not found)
+            bad_comp = verify_source_locator("[SQL: comp_tbl:A]", store=duck)
+            self.assertEqual(bad_comp.verification_status, "unsupported")
+            empty_comp = verify_source_locator("[SQL: comp_tbl:A|]", store=duck)
+            self.assertEqual(empty_comp.verification_status, "unsupported")
+
+            # Missing SQL row & missing table & unrecognized locator syntax
+            missing_row = verify_source_locator("[SQL: comp_tbl:ZZ|99]", store=duck)
+            self.assertEqual(missing_row.verification_status, "not_found")
+            missing_tbl = verify_source_locator("[SQL: no_such_tbl:1]", store=duck)
+            self.assertEqual(missing_tbl.verification_status, "not_found")
+            bad_syntax = verify_source_locator("not a bracketed locator", store=duck)
+            self.assertEqual(bad_syntax.verification_status, "malformed")
+
+            # LOG CRLF handling, negative line rejection, and missing log file
+            log_dir = root / "logs_edge"
+            log_dir.mkdir()
+            (log_dir / "crlf.log").write_bytes(b"2026-10-01T00:00:00Z [INFO] first\r\n2026-10-01T00:00:01Z [INFO] second\r\n")
+            ok_log = verify_source_locator("[LOG: crlf.log:2]", logs_dir=log_dir)
+            self.assertEqual(ok_log.verification_status, "verified")
+            self.assertIn("second", ok_log.record["raw_text"])
+
+            oob_log = verify_source_locator("[LOG: crlf.log:99]", logs_dir=log_dir)
+            self.assertEqual(oob_log.verification_status, "not_found")
+            miss_log = verify_source_locator("[LOG: does_not_exist.log:1]", logs_dir=log_dir)
+            self.assertEqual(miss_log.verification_status, "not_found")
+            bad_log = verify_source_locator("[LOG: crlf.log:0]", logs_dir=log_dir)
+            self.assertEqual(bad_log.verification_status, "malformed")
+
+            # verify_structured_claims status matrix: all_verified, partially_verified, locators_unverified, no_structured_locators
+            claims_res = verify_structured_claims(
+                [
+                    {"citations": ["[SQL: comp_tbl:A|B]", "[LOG: crlf.log:2]"]},
+                    {"citations": ["[SQL: comp_tbl:A|B]", "[LOG: crlf.log:99]"]},
+                    {"text": "Claim citing missing [LOG: crlf.log:99]"},
+                    {"text": "Plain prose without structured locators"},
+                ],
+                store=duck,
+                logs_dir=log_dir,
+            )
+            self.assertEqual(claims_res["total_claims"], 4)
+            statuses = [c["locator_verification_status"] for c in claims_res["claim_checks"]]
+            self.assertEqual(
+                statuses,
+                ["all_locators_verified", "partially_verified", "locators_unverified", "no_structured_locators"],
+            )

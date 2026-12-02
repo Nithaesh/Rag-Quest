@@ -191,30 +191,33 @@ def _parse_text_log_line(
 
 def _detect_json_log_mode(file_path: Path) -> str:
     """Distinguish JSON array, pretty-printed single JSON object, vs JSONL."""
-    with file_path.open("r", encoding="utf-8") as fh:
-        for line in fh:
-            stripped = line.lstrip()
-            if not stripped:
-                continue
-            if stripped.startswith("["):
-                try:
-                    data = json.loads(file_path.read_text(encoding="utf-8"))
-                    if isinstance(data, list):
-                        return "json_array"
-                except json.JSONDecodeError:
-                    return "jsonl"
-            if stripped.startswith("{"):
-                try:
-                    json.loads(stripped)
-                    return "jsonl"
-                except json.JSONDecodeError:
+    try:
+        with file_path.open("r", encoding="utf-8-sig") as fh:
+            for line in fh:
+                stripped = line.lstrip()
+                if not stripped:
+                    continue
+                if stripped.startswith("["):
                     try:
-                        obj = json.loads(file_path.read_text(encoding="utf-8"))
-                        if isinstance(obj, dict):
-                            return "json_object"
+                        data = json.loads(file_path.read_text(encoding="utf-8-sig"))
+                        if isinstance(data, list):
+                            return "json_array"
                     except json.JSONDecodeError:
                         return "jsonl"
-            return "jsonl"
+                if stripped.startswith("{"):
+                    try:
+                        json.loads(stripped)
+                        return "jsonl"
+                    except json.JSONDecodeError:
+                        try:
+                            obj = json.loads(file_path.read_text(encoding="utf-8-sig"))
+                            if isinstance(obj, dict):
+                                return "json_object"
+                        except json.JSONDecodeError:
+                            return "jsonl"
+                return "jsonl"
+    except UnicodeDecodeError:
+        return "jsonl"
     return "jsonl"
 
 
@@ -243,7 +246,7 @@ def iter_log_records(
     if ext in {".json", ".jsonl"}:
         mode = _detect_json_log_mode(path)
         if mode in {"json_array", "json_object"}:
-            parsed = json.loads(path.read_text(encoding="utf-8"))
+            parsed = json.loads(path.read_text(encoding="utf-8-sig"))
             items = parsed if mode == "json_array" else [parsed]
             kind = "json_array_item" if mode == "json_array" else "json_object"
             for idx, item in enumerate(items, start=1):
@@ -291,13 +294,38 @@ def iter_log_records(
                     )
             return
 
-        with path.open("r", encoding="utf-8") as fh:
-            for line_num, line in enumerate(fh, start=1):
-                raw_line = line.rstrip("\r\n")
-                if not raw_line.strip():
+        with path.open("rb") as fh:
+            for line_num, raw_bytes in enumerate(fh, start=1):
+                if line_num == 1 and raw_bytes.startswith(b"\xef\xbb\xbf"):
+                    raw_bytes = raw_bytes[3:]
+                stripped_bytes = raw_bytes.rstrip(b"\r\n")
+                if not stripped_bytes.strip():
                     continue
                 locator = f"[LOG: {source_file}:{line_num}]"
                 event_id = _make_event_id(source_file, line_num)
+                try:
+                    raw_line = stripped_bytes.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    lossy = stripped_bytes.decode("utf-8", errors="replace")
+                    yield LogRecord(
+                        event_id=event_id,
+                        source_file=source_file,
+                        source_path=source_path,
+                        physical_line_start=line_num,
+                        physical_line_end=line_num,
+                        physical_line_locator=locator,
+                        data_row_index=None,
+                        record_kind="malformed",
+                        parse_status="encoding_error",
+                        timestamp_raw=None,
+                        timestamp_utc=None,
+                        timestamp_status="missing",
+                        tag=None,
+                        fields={},
+                        unparsed_message=f"UTF-8 decode error: {exc}",
+                        raw_text=lossy,
+                    )
+                    continue
                 try:
                     obj = json.loads(raw_line)
                 except json.JSONDecodeError as exc:
@@ -362,7 +390,7 @@ def iter_log_records(
         return
 
     if ext == ".csv":
-        with path.open("r", encoding="utf-8", newline="") as fh:
+        with path.open("r", encoding="utf-8-sig", newline="") as fh:
             tracker = _PhysicalLineTrackingIterator(fh)
             reader = csv.reader(tracker)
             try:

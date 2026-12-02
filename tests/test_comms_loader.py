@@ -131,6 +131,53 @@ class TestCommsLoader(unittest.TestCase):
             self.assertEqual(sl_res["messages"][0].thread_ts_status, "missing")
             self.assertEqual(sl_res["messages"][1].timestamp_utc, "2026-07-02T00:00:00Z")
 
+    def test_exhaustive_div2_comms_bom_nul_traversal_and_malformed_inputs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            em_dir = root / "emails"
+            (em_dir / "attachments").mkdir(parents=True)
+            # BOM-prefixed emails.json + absolute/backslash/NUL attachment traversal vectors
+            (em_dir / "emails.json").write_bytes(
+                b"\xef\xbb\xbf"
+                + json.dumps(
+                    [
+                        {
+                            "email_id": "EM-901",
+                            "sender": "sec@example.invalid",
+                            "attachments": [
+                                "..\\..\\windows\\win.ini",
+                                "/etc/passwd",
+                                "bad\x00file.txt",
+                            ],
+                            "timestamp_utc": "2026-07-02T09:00:00Z",
+                        }
+                    ]
+                ).encode("utf-8")
+            )
+            em_res = load_emails(em_dir, dataset_root=root)
+            self.assertEqual(em_res["summary"]["record_count"], 1)
+            atts = em_res["emails"][0].attachments
+            self.assertTrue(all(not a.exists for a in atts))
+            self.assertTrue(all(a.relative_path.startswith("<unsafe_path>:") for a in atts))
+
+            # Malformed email shapes
+            (em_dir / "emails.json").write_text('{"not": "a list"}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_emails(em_dir)
+            (em_dir / "emails.json").write_text('[{"sender": "no_id@x"}]', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_emails(em_dir)
+
+            # BOM-prefixed empty Slack arrays
+            sl_dir = root / "slack"
+            sl_dir.mkdir(parents=True)
+            for fname in ("channels.json", "users.json", "messages.json"):
+                (sl_dir / fname).write_bytes(b"\xef\xbb\xbf" + b"[]")
+            sl_empty = load_slack(sl_dir, dataset_root=root)
+            self.assertEqual(sl_empty["summary"]["message_count"], 0)
+            with self.assertRaises(FileNotFoundError):
+                load_slack(root / "missing_slack")
+
 
 if __name__ == "__main__":
     unittest.main()

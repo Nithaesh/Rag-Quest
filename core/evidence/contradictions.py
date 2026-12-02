@@ -234,9 +234,16 @@ def detect_contradiction_candidates(
 
     if isinstance(evidence_pool, EvidenceStore):
         inv_id = evidence_pool.investigation_id
-        listing = evidence_pool.list_records(evidence_ids=evidence_ids, limit=500)
-        selected_records: list[EvidenceRecord] = listing["records"]
-        missing_ids = listing["missing_evidence_ids"]
+        selected_records: list[EvidenceRecord] = []
+        offset = 0
+        while True:
+            listing = evidence_pool.list_records(evidence_ids=evidence_ids, limit=500, offset=offset)
+            selected_records.extend(listing["records"])
+            if offset == 0:
+                missing_ids = listing["missing_evidence_ids"]
+            if not listing["truncated"] or not listing["records"]:
+                break
+            offset += len(listing["records"])
     else:
         by_id: dict[str, EvidenceRecord] = {}
         ordered_all: list[EvidenceRecord] = []

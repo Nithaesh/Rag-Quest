@@ -274,7 +274,8 @@ def build_entity_timeline(
         )
         if res.resolution_status == "resolved" and res.resolved_entity_id:
             canon_id = res.resolved_entity_id
-            if canon_id not in resolved_target_ids:
+            is_new_target = canon_id not in resolved_target_ids
+            if is_new_target:
                 resolved_target_ids.append(canon_id)
             verified_id_tokens.add(canon_id.upper())
             if res.original_source_id:
@@ -288,16 +289,17 @@ def build_entity_timeline(
                     verified_id_tokens.add(str(v).upper())
                 elif k == "workstation_ip_candidate" and include_candidate_links:
                     candidate_ip_to_entities.setdefault(str(v).strip(), set()).add(canon_id)
-            entity_profiles.append(
-                {
-                    "entity_id": canon_id,
-                    "entity_type": res.entity_type,
-                    "is_record_identifier": res.is_record_identifier,
-                    "canonical_attributes": res.canonical_attributes,
-                    "linked_identifiers": res.linked_identifiers,
-                    "source_references": res.source_references,
-                }
-            )
+            if is_new_target:
+                entity_profiles.append(
+                    {
+                        "entity_id": canon_id,
+                        "entity_type": res.entity_type,
+                        "is_record_identifier": res.is_record_identifier,
+                        "canonical_attributes": res.canonical_attributes,
+                        "linked_identifiers": res.linked_identifiers,
+                        "source_references": res.source_references,
+                    }
+                )
         else:
             # Ambiguous / conflict / candidate / unresolved IDs are NOT merged; allow exact ID token match only if non-empty
             # Wait: for ambiguous display names, do not guess any employee's records!
