@@ -19,7 +19,12 @@ from core.agents.investigation.planner import action_signature
 from core.llm.audit import get_provider_cooldowns, llm_audit_scope, llm_node_context
 from core.llm.cache import LLMResponseCache
 from core.llm.config import LLMSettings
-from core.llm.exceptions import LLMProviderExhaustedError
+from core.llm.exceptions import (
+    LLMProviderExhaustedError,
+    LLMQuotaExhaustedError,
+    LLMServiceUnavailableError,
+    classify_provider_error,
+)
 from core.llm.factory import ProviderCandidate, ResilientChatModel, get_llm
 
 
@@ -277,3 +282,56 @@ def test_investigation_records_llm_usage_and_skips_final_gap_call() -> None:
     assert report["iterations_completed"] == 1
     assert "llm_usage" in report
     assert isinstance(report["llm_usage"], dict)
+
+
+def test_gemini_default_is_flash_lite_and_503_cooldown_falls_back_promptly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for var in (
+        "LLM_GEMINI_FAST_MODEL",
+        "LLM_GEMINI_REASONING_MODEL",
+        "LLM_FAST_MODEL",
+        "LLM_REASONING_MODEL",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    default_settings = LLMSettings(_env_file=None, gemini_api_key="g-key", groq_api_key="q-key")
+    assert default_settings.get_model_name("gemini", "fast") == "gemini-3.5-flash-lite"
+    assert default_settings.get_model_name("gemini", "reasoning") == "gemini-3.5-flash-lite"
+
+    custom_settings = LLMSettings(
+        _env_file=None,
+        gemini_api_key="g-key",
+        groq_api_key="q-key",
+        llm_gemini_reasoning_model="gemini-4-hydrogen",
+    )
+    assert custom_settings.get_model_name("gemini", "reasoning") == "gemini-4-hydrogen"
+
+    err_503 = RuntimeError("503 UNAVAILABLE: This model is currently experiencing high demand.")
+    classified = classify_provider_error(err_503)
+    assert isinstance(classified, LLMServiceUnavailableError)
+    assert not isinstance(classified, LLMQuotaExhaustedError)
+
+    gemini_503 = _FakeProviderModel(provider_label="gemini", responses=[err_503, err_503, err_503])
+    groq_ok = _FakeProviderModel(provider_label="groq", responses=["GROQ_1", "GROQ_2"])
+    model = ResilientChatModel(
+        task="reasoning",
+        temperature=0.0,
+        candidates=[
+            ProviderCandidate(provider="gemini", model_name="gemini-4-hydrogen", model=gemini_503),
+            ProviderCandidate(provider="groq", model_name="openai/gpt-oss-120b", model=groq_ok),
+        ],
+        max_retries=2,
+        retry_min_wait=0.0,
+        retry_max_wait=0.0,
+        service_unavailable_max_retries=1,
+        service_unavailable_cooldown_seconds=60.0,
+        response_cache=None,
+    )
+
+    assert model.invoke("first").content == "GROQ_1"
+    assert gemini_503.call_count == 2  # 1 initial + 1 capped 503 retry
+    assert get_provider_cooldowns().is_cooled_down("gemini:gemini-4-hydrogen")
+
+    assert model.invoke("second").content == "GROQ_2"
+    assert gemini_503.call_count == 2  # skipped during 503 cooldown
+    assert groq_ok.call_count == 2

@@ -26,7 +26,6 @@ from tenacity import (
     RetryCallState,
     Retrying,
     retry_if_exception,
-    stop_after_attempt,
     wait_exponential_jitter,
 )
 
@@ -43,6 +42,7 @@ from core.llm.exceptions import (
     LLMProviderExhaustedError,
     LLMQuotaExhaustedError,
     LLMRateLimitError,
+    LLMServiceUnavailableError,
     classify_provider_error,
     is_retryable_error,
     should_fallback_on_error,
@@ -132,6 +132,8 @@ class ResilientChatModel(BaseChatModel):
     response_cache: LLMResponseCache | None = None
     bound_tools_args: dict[str, Any] | None = None
     quota_cooldown_seconds: float = 120.0
+    service_unavailable_max_retries: int | None = None
+    service_unavailable_cooldown_seconds: float = 60.0
     _cooldown_until: dict[str, float] = {}
 
     @property
@@ -186,10 +188,26 @@ class ResilientChatModel(BaseChatModel):
 
         return _compute_wait
 
+    def _should_stop(self, retry_state: RetryCallState) -> bool:
+        if retry_state.attempt_number >= (1 + self.max_retries):
+            return True
+        if (
+            self.service_unavailable_max_retries is not None
+            and retry_state.outcome is not None
+        ):
+            exc = retry_state.outcome.exception()
+            if (
+                exc is not None
+                and isinstance(classify_provider_error(exc), LLMServiceUnavailableError)
+                and retry_state.attempt_number >= (1 + self.service_unavailable_max_retries)
+            ):
+                return True
+        return False
+
     def _build_retrying(self, candidate: ProviderCandidate) -> Retrying:
         return Retrying(
             reraise=True,
-            stop=stop_after_attempt(1 + self.max_retries),
+            stop=self._should_stop,
             wait=self._wait_strategy(),
             retry=retry_if_exception(is_retryable_error),
             before_sleep=_log_retry_attempt(candidate.provider, candidate.model_name),
@@ -198,7 +216,7 @@ class ResilientChatModel(BaseChatModel):
     def _build_async_retrying(self, candidate: ProviderCandidate) -> AsyncRetrying:
         return AsyncRetrying(
             reraise=True,
-            stop=stop_after_attempt(1 + self.max_retries),
+            stop=self._should_stop,
             wait=self._wait_strategy(),
             retry=retry_if_exception(is_retryable_error),
             before_sleep=_log_retry_attempt(candidate.provider, candidate.model_name),
@@ -415,6 +433,11 @@ class ResilientChatModel(BaseChatModel):
         if isinstance(classified, LLMQuotaExhaustedError) and self.quota_cooldown_seconds > 0:
             cooldowns.set_cooldown(key, self.quota_cooldown_seconds)
         elif (
+            isinstance(classified, LLMServiceUnavailableError)
+            and self.service_unavailable_cooldown_seconds > 0
+        ):
+            cooldowns.set_cooldown(key, self.service_unavailable_cooldown_seconds)
+        elif (
             isinstance(classified, LLMRateLimitError)
             or "rate_limit_exceeded" in str(exc).lower()
             or "try again in" in str(exc).lower()
@@ -629,6 +652,12 @@ def get_llm(
         skip_sensitive=cfg.llm_cache_skip_sensitive,
     )
 
+    logger.info(
+        "LLM configured | task=%s chain=%s",
+        task,
+        [(c.provider, c.model_name) for c in candidates],
+    )
+
     return ResilientChatModel(
         task=task,
         temperature=resolved_temp,
@@ -638,4 +667,6 @@ def get_llm(
         retry_max_wait=cfg.llm_retry_max_wait,
         response_cache=response_cache,
         quota_cooldown_seconds=cfg.llm_quota_cooldown_seconds,
+        service_unavailable_max_retries=cfg.llm_503_max_retries,
+        service_unavailable_cooldown_seconds=cfg.llm_503_cooldown_seconds,
     )

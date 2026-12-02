@@ -20,7 +20,7 @@ DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "llm.yaml
 _DEFAULT_MODELS: dict[ProviderName, dict[TaskType, str]] = {
     "gemini": {
         "fast": "gemini-3.5-flash-lite",
-        "reasoning": "gemini-4-hydrogen",
+        "reasoning": "gemini-3.5-flash-lite",
     },
     "groq": {
         "fast": "openai/gpt-oss-20b",
@@ -123,6 +123,8 @@ class LLMSettings(BaseSettings):
     llm_reasoning_provider: ProviderName | None = None
     llm_ollama_enabled: bool = False
     llm_quota_cooldown_seconds: float = Field(default=120.0, ge=0.0)
+    llm_503_max_retries: int = Field(default=1, ge=0, le=5)
+    llm_503_cooldown_seconds: float = Field(default=60.0, ge=0.0)
 
     # Optional overrides applied to the primary provider
     llm_fast_model: str | None = None

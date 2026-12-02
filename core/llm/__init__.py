@@ -10,6 +10,7 @@ from core.llm.exceptions import (
     LLMQuotaExhaustedError,
     LLMRateLimitError,
     LLMRequestError,
+    LLMServiceUnavailableError,
     LLMToolCallError,
     LLMTransientError,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "LLMRateLimitError",
     "LLMRequestError",
     "LLMResponseCache",
+    "LLMServiceUnavailableError",
     "LLMSettings",
     "LLMToolCallError",
     "LLMTransientError",

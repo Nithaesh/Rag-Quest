@@ -49,6 +49,10 @@ class LLMTransientError(LLMError):
     """Raised on temporary network, timeout, or upstream 5xx errors."""
 
 
+class LLMServiceUnavailableError(LLMTransientError):
+    """Raised on temporary HTTP 503 / high-demand unavailability (not quota exhaustion)."""
+
+
 class LLMProviderExhaustedError(LLMError):
     """Raised when all configured providers fail to complete a request."""
 
@@ -133,6 +137,8 @@ def classify_provider_error(exc: BaseException) -> LLMError:
             if _is_daily_quota_message(upper_msg):
                 return LLMQuotaExhaustedError(message)
             return LLMRateLimitError(message)
+        if status == 503 or "503" in upper_msg or "UNAVAILABLE" in upper_msg:
+            return LLMServiceUnavailableError(message)
         if status is not None and status >= 500:
             return LLMTransientError(message)
         if status in (401, 403):
@@ -167,6 +173,14 @@ def classify_provider_error(exc: BaseException) -> LLMError:
         return LLMRequestError(message)
 
     if (
+        status == 503
+        or cls_name in ("ServiceUnavailable", "ServiceUnavailableError")
+        or ("503" in upper_msg and "UNAVAILABLE" in upper_msg)
+        or "EXPERIENCING HIGH DEMAND" in upper_msg
+    ):
+        return LLMServiceUnavailableError(message)
+
+    if (
         cls_name in ("APITimeoutError", "APIConnectionError", "InternalServerError", "ServerError")
         or (module_name.startswith("ollama") and cls_name == "RequestError")
         or (status is not None and status >= 500)
@@ -174,6 +188,8 @@ def classify_provider_error(exc: BaseException) -> LLMError:
         return LLMTransientError(message)
 
     if module_name.startswith("ollama") and cls_name == "ResponseError":
+        if status == 503 or "503" in upper_msg or "UNAVAILABLE" in upper_msg:
+            return LLMServiceUnavailableError(message)
         if status is not None and status >= 500:
             return LLMTransientError(message)
         return LLMRequestError(message)
