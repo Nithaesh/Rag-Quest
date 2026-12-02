@@ -1,13 +1,38 @@
-"""Unit tests for Developer A ingestion & retrieval modules (Cycle 1)."""
+"""Unit tests for Developer A ingestion & retrieval modules (Cycle 1 & Cycle 2)."""
 
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 
+import docx
 import pymupdf
 import pytest
 
+from core.ingest import (
+    ChunkingError,
+    DocxSection,
+    EmailRecord,
+    SlackMessage,
+    TextSection,
+    UnsupportedFormatError,
+    chunk_docx_sections,
+    chunk_emails,
+    chunk_items,
+    chunk_pdf_pages,
+    chunk_slack_messages,
+    chunk_text_sections,
+    count_tokens,
+    normalize_utc_timestamp,
+    parse_docx,
+    parse_email_attachments,
+    parse_emails,
+    parse_markdown,
+    parse_slack_messages,
+    parse_text_file,
+    split_text_with_overlap,
+)
 from core.ingest.config import DEFAULT_CONFIG_PATH, RetrievalSettings, load_retrieval_settings
 from core.ingest.detect import detect_sources
 from core.ingest.exceptions import (
@@ -330,3 +355,560 @@ def test_parse_pdf_error_cases(tmp_path: Path) -> None:
     )
     with pytest.raises(DocumentParseError, match="password-protected"):
         parse_pdf(locked_pdf)
+
+
+
+def _write_sample_docx(path: Path) -> Path:
+    """Create a DOCX fixture with nested headings and a multi-row table."""
+    doc = docx.Document()
+    doc.core_properties.title = "Orion Architecture"
+    doc.core_properties.author = "Systems Team"
+
+    doc.add_paragraph("Document preamble before any heading.")
+    doc.add_heading("Architecture", level=1)
+    doc.add_paragraph("High-level system overview.")
+    doc.add_heading("Storage Layer", level=2)
+    doc.add_paragraph("Hybrid vector and lexical storage details.")
+
+    table = doc.add_table(rows=3, cols=2)
+    table.cell(0, 0).text = "Component"
+    table.cell(0, 1).text = "Engine"
+    table.cell(1, 0).text = "Dense"
+    table.cell(1, 1).text = "Qdrant"
+    table.cell(2, 0).text = "Sparse"
+    table.cell(2, 1).text = "SQLite FTS5"
+
+    doc.add_heading("Operations", level=1)
+    doc.add_paragraph("Nightly index verification steps.")
+
+    doc.save(path)
+    return path
+
+
+def test_parse_docx_tracks_heading_hierarchy_and_markdown_tables(tmp_path: Path) -> None:
+    docx_path = _write_sample_docx(tmp_path / "architecture.docx")
+
+    sections = parse_docx(docx_path, source_id="docs/architecture.docx")
+
+    assert len(sections) == 4
+    assert all(isinstance(sec, DocxSection) for sec in sections)
+
+    assert sections[0].locator == ""
+    assert sections[0].heading_path == []
+    assert "Document preamble" in sections[0].text
+
+    assert sections[1].heading == "Architecture"
+    assert sections[1].heading_level == 1
+    assert sections[1].heading_path == ["Architecture"]
+    assert sections[1].locator == "Architecture"
+    assert "High-level system overview." in sections[1].text
+
+    assert sections[2].heading == "Storage Layer"
+    assert sections[2].heading_level == 2
+    assert sections[2].heading_path == ["Architecture", "Storage Layer"]
+    assert sections[2].locator == "Architecture > Storage Layer"
+    assert len(sections[2].tables_markdown) == 1
+    table_md = sections[2].tables_markdown[0]
+    assert "| Component | Engine |" in table_md
+    assert "| --- | --- |" in table_md
+    assert "| Dense | Qdrant |" in table_md
+    assert "| Sparse | SQLite FTS5 |" in table_md
+    assert table_md in sections[2].text
+    assert sections[2].metadata["title"] == "Orion Architecture"
+
+    assert sections[3].heading == "Operations"
+    assert sections[3].heading_path == ["Operations"]
+    assert sections[3].locator == "Operations"
+
+
+def test_parse_docx_error_cases(tmp_path: Path) -> None:
+    with pytest.raises(DocumentParseError, match="does not exist"):
+        parse_docx(tmp_path / "missing.docx")
+
+    corrupt = tmp_path / "corrupt.docx"
+    corrupt.write_bytes(b"not a valid zip docx")
+    with pytest.raises(DocumentParseError, match="Failed to parse DOCX"):
+        parse_docx(corrupt)
+
+
+def test_parse_markdown_splits_by_heading_and_ignores_code_fences(tmp_path: Path) -> None:
+    md_path = tmp_path / "runbook.md"
+    md_path.write_text(
+        "\n".join(
+            [
+                "Introductory note before headings.",
+                "",
+                "# Deployment",
+                "Deploy via container registry.",
+                "",
+                "```bash",
+                "# This comment inside a fence is NOT a heading",
+                "echo ok",
+                "```",
+                "",
+                "## Rollback",
+                "Revert to previous digest.",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    sections = parse_markdown(md_path, source_id="docs/runbook.md")
+
+    assert len(sections) == 3
+    assert all(isinstance(sec, TextSection) for sec in sections)
+    assert sections[0].locator == ""
+    assert "Introductory note" in sections[0].text
+
+    assert sections[1].locator == "Deployment"
+    assert "# This comment inside a fence is NOT a heading" in sections[1].text
+    assert "Revert to previous digest" not in sections[1].text
+
+    assert sections[2].locator == "Rollback"
+    assert sections[2].heading_path == ["Deployment", "Rollback"]
+    assert "Revert to previous digest." in sections[2].text
+
+
+def test_parse_text_file_produces_clean_sections(tmp_path: Path) -> None:
+    txt_path = tmp_path / "notes.txt"
+    txt_path.write_text(
+        "\n".join(
+            [
+                "Overview",
+                "========",
+                "First section details.",
+                "",
+                "Action Items",
+                "------------",
+                "Follow up with finance.",
+                "",
+                "---",
+                "",
+                "Appendix paragraph without heading.",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    sections = parse_text_file(txt_path, source_id="docs/notes.txt")
+
+    assert len(sections) == 3
+    assert sections[0].locator == "Overview"
+    assert "First section details." in sections[0].text
+    assert sections[1].locator == "Action Items"
+    assert "Follow up with finance." in sections[1].text
+    assert sections[2].locator == ""
+    assert "Appendix paragraph" in sections[2].text
+
+
+def test_normalize_utc_timestamp_handles_varied_formats() -> None:
+    assert normalize_utc_timestamp("2026-03-15T19:30:00+05:30") == "2026-03-15T14:00:00Z"
+    assert normalize_utc_timestamp("2026-03-15T14:00:00Z") == "2026-03-15T14:00:00Z"
+    assert normalize_utc_timestamp("Sun, 15 Mar 2026 10:00:00 -0400") == "2026-03-15T14:00:00Z"
+    assert normalize_utc_timestamp("1773583200") == "2026-03-15T14:00:00Z"
+
+    with pytest.raises(DocumentParseError):
+        normalize_utc_timestamp("not-a-timestamp")
+    with pytest.raises(DocumentParseError):
+        normalize_utc_timestamp(None)
+
+
+def test_parse_emails_handles_key_variations_and_utc_timestamps(tmp_path: Path) -> None:
+    emails_path = tmp_path / "emails.json"
+    payload = {
+        "emails": [
+            {
+                "id": "email-001",
+                "from": {"name": "Alice", "email": "alice@example.com"},
+                "to": ["bob@example.com", "carol@example.com"],
+                "sent_at": "2026-04-01T15:00:00+02:00",
+                "subject": "Q1 Closeout",
+                "text": "Please review attached Q1 summary.",
+                "attachments": [
+                    {"filename": "q1_summary.pdf", "path": "attachments/q1_summary.pdf"}
+                ],
+            },
+            {
+                "email_id": "email-002",
+                "sender": "bob@example.com",
+                "recipients": "alice@example.com",
+                "date": "Wed, 01 Apr 2026 14:30:00 -0400",
+                "subject": "Re: Q1 Closeout",
+                "body": "Looks good from finance.",
+            },
+        ]
+    }
+    emails_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    records = parse_emails(emails_path, source_id="emails/emails.json")
+
+    assert len(records) == 2
+    assert all(isinstance(rec, EmailRecord) for rec in records)
+
+    e1, e2 = records
+    assert e1.source_type == "EMAIL"
+    assert e1.source_ref == "email-001"
+    assert e1.locator == ""
+    assert e1.sender == "Alice <alice@example.com>"
+    assert e1.recipients == ["bob@example.com", "carol@example.com"]
+    assert e1.timestamp == "2026-04-01T13:00:00Z"
+    assert e1.attachments == ["attachments/q1_summary.pdf"]
+    assert "Subject: Q1 Closeout" in e1.text
+    assert "Please review attached Q1 summary." in e1.text
+
+    assert e2.source_type == "EMAIL"
+    assert e2.source_ref == "email-002"
+    assert e2.locator == ""
+    assert e2.recipients == ["alice@example.com"]
+    assert e2.timestamp == "2026-04-01T18:30:00Z"
+
+
+def test_parse_email_attachments_routes_parsers_with_parent_email_id(tmp_path: Path) -> None:
+    emails_dir = tmp_path / "emails"
+    att_dir = emails_dir / "attachments"
+    att_dir.mkdir(parents=True)
+
+    _write_sample_pdf(att_dir / "q1_report.pdf", ["PDF attachment page 1"])
+    _write_sample_docx(att_dir / "spec.docx")
+    (att_dir / "notes.md").write_text("# Attachment Notes\nVerified.", encoding="utf-8")
+    (att_dir / "readme.txt").write_text("Plain attachment content.", encoding="utf-8")
+    (att_dir / "raw.bin").write_bytes(b"\x00\x01\x02")
+
+    emails_path = emails_dir / "emails.json"
+    emails_path.write_text(
+        json.dumps(
+            [
+                {
+                    "email_id": "em-attach-1",
+                    "sender": "lead@example.com",
+                    "recipients": ["team@example.com"],
+                    "timestamp": "2026-04-02T09:00:00Z",
+                    "subject": "Docs Pack",
+                    "body": "See attached files.",
+                    "attachments": [
+                        "q1_report.pdf",
+                        "attachments/spec.docx",
+                        "notes.md",
+                        "readme.txt",
+                    ],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    emails = parse_emails(emails_path, source_id="emails/emails.json")
+    parsed_attachments = parse_email_attachments(
+        emails, emails_path=emails_path, raw_root=tmp_path
+    )
+
+    assert len(parsed_attachments) > 0
+    for unit in parsed_attachments:
+        assert unit.metadata["parent_email_id"] == "em-attach-1"
+        assert unit.metadata["email_id"] == "em-attach-1"
+        assert unit.metadata["is_email_attachment"] is True
+        assert unit.metadata["email_subject"] == "Docs Pack"
+
+    assert any("PDF attachment page 1" in u.text for u in parsed_attachments)
+    assert any(
+        isinstance(u, DocxSection) and "| Dense | Qdrant |" in u.text
+        for u in parsed_attachments
+    )
+    assert any(
+        isinstance(u, TextSection) and u.locator == "Attachment Notes"
+        for u in parsed_attachments
+    )
+
+    # Unsupported attachment format raises UnsupportedFormatError unless ignored
+    bad_email = emails[0].model_copy(update={"attachments": ["raw.bin"]})
+    with pytest.raises(UnsupportedFormatError):
+        parse_email_attachments([bad_email], emails_path=emails_path)
+    assert (
+        parse_email_attachments([bad_email], emails_path=emails_path, ignore_unsupported=True)
+        == []
+    )
+
+
+def test_parse_slack_messages_with_channels_users_and_thread_ordering(tmp_path: Path) -> None:
+    slack_dir = tmp_path / "slack"
+    slack_dir.mkdir(parents=True)
+
+    (slack_dir / "channels.json").write_text(
+        json.dumps([{"id": "C01", "name": "incidents"}, {"id": "C02", "name": "general"}]),
+        encoding="utf-8",
+    )
+    (slack_dir / "users.json").write_text(
+        json.dumps(
+            [
+                {"id": "U01", "real_name": "Alice Chen"},
+                {"id": "U02", "profile": {"display_name": "Bob Diaz"}},
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    # Deliberately supply messages out of chronological/thread order
+    messages_path = slack_dir / "messages.json"
+    messages_path.write_text(
+        json.dumps(
+            [
+                {
+                    "message_id": "m-reply-2",
+                    "channel": "C01",
+                    "user": "U02",
+                    "ts": "1773583220",
+                    "thread_ts": "1773583200",
+                    "text": "Ack <@U01>, restarting worker.",
+                },
+                {
+                    "message_id": "m-general-1",
+                    "channel": "C02",
+                    "user": "U01",
+                    "timestamp": "2026-03-15T14:00:05Z",
+                    "text": "Lunch is here.",
+                },
+                {
+                    "message_id": "m-main-after",
+                    "channel": "C01",
+                    "user": "U01",
+                    "ts": "1773583210",
+                    "text": "Unrelated status ping.",
+                },
+                {
+                    "message_id": "m-root",
+                    "channel": "C01",
+                    "user": "U01",
+                    "ts": "1773583200",
+                    "text": "Queue latency spiked.",
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    messages = parse_slack_messages(messages_path, source_id="slack/messages.json")
+
+    assert len(messages) == 4
+    assert all(isinstance(m, SlackMessage) for m in messages)
+    assert all(m.source_type == "SLACK" for m in messages)
+    assert all(m.locator == "" for m in messages)
+    assert [m.source_ref for m in messages] == [m.message_id for m in messages]
+
+    # C01 thread root -> thread reply -> unthreaded C01 -> C02
+    assert [m.message_id for m in messages] == [
+        "m-root",
+        "m-reply-2",
+        "m-main-after",
+        "m-general-1",
+    ]
+    assert messages[0].channel_name == "incidents"
+    assert messages[0].user_name == "Alice Chen"
+    assert messages[0].timestamp == "2026-03-15T14:00:00Z"
+    assert messages[1].user_name == "Bob Diaz"
+    assert "@Alice Chen" in messages[1].text
+
+
+def test_chunk_overlap_and_strict_no_cross_page_or_heading_boundaries(tmp_path: Path) -> None:
+    settings = RetrievalSettings(chunk_size_tokens=500, chunk_overlap_tokens=80)
+
+    # Single page with 620 distinct word tokens -> must split into 2 chunks with ~80-token overlap
+    page1_lines = [
+        " ".join(f"alpha{i}" for i in range(start, min(start + 12, 620)))
+        for start in range(0, 620, 12)
+    ]
+    page2_words = [f"beta{i}" for i in range(20)]
+    pdf_path = _write_sample_pdf(
+        tmp_path / "multi.pdf",
+        ["\n".join(page1_lines), " ".join(page2_words)],
+    )
+    pages = parse_pdf(pdf_path, source_id="docs/multi.pdf")
+    pdf_chunks = chunk_pdf_pages(pages, settings)
+
+    p1_chunks = [c for c in pdf_chunks if c.locator == "p1"]
+    p2_chunks = [c for c in pdf_chunks if c.locator == "p2"]
+    assert len(p1_chunks) == 2
+    assert len(p2_chunks) == 1
+    assert p1_chunks[0].token_count <= 500
+    assert p1_chunks[1].token_count <= 500
+
+    # Verify overlap words exist between p1 chunk 0 and p1 chunk 1
+    c0_tokens = p1_chunks[0].text.split()
+    c1_tokens = p1_chunks[1].text.split()
+    overlap = [tok for tok in c0_tokens[-80:] if tok in c1_tokens[:80]]
+    assert len(overlap) == 80
+
+    # Strict no-cross-page invariant
+    assert all("beta0" not in c.text for c in p1_chunks)
+    assert all("alpha" not in c.text for c in p2_chunks)
+
+    # Strict no-cross-heading invariant for DOCX and Markdown
+    md_path = tmp_path / "sections.md"
+    md_path.write_text("# SecA\nAlphaOnly\n\n# SecB\nBetaOnly\n", encoding="utf-8")
+    md_chunks = chunk_text_sections(parse_markdown(md_path), settings)
+    assert len(md_chunks) == 2
+    assert md_chunks[0].locator == "SecA"
+    assert "BetaOnly" not in md_chunks[0].text
+    assert md_chunks[1].locator == "SecB"
+    assert "AlphaOnly" not in md_chunks[1].text
+
+    docx_chunks = chunk_docx_sections(parse_docx(_write_sample_docx(tmp_path / "d.docx")), settings)
+    arch_chunks = [c for c in docx_chunks if c.locator == "Architecture"]
+    ops_chunks = [c for c in docx_chunks if c.locator == "Operations"]
+    assert arch_chunks and ops_chunks
+    assert all("Nightly index verification" not in c.text for c in arch_chunks)
+    assert all("High-level system overview" not in c.text for c in ops_chunks)
+
+
+def test_chunk_emails_never_merges_across_email_ids(tmp_path: Path) -> None:
+    settings = RetrievalSettings(chunk_size_tokens=500, chunk_overlap_tokens=80)
+    emails_path = tmp_path / "emails.json"
+    emails_path.write_text(
+        json.dumps(
+            [
+                {
+                    "email_id": "em-1",
+                    "sender": "a@co.com",
+                    "recipients": ["b@co.com"],
+                    "timestamp": "2026-04-01T10:00:00Z",
+                    "subject": "First",
+                    "body": " ".join(f"em1tok{i}" for i in range(560)),
+                },
+                {
+                    "email_id": "em-2",
+                    "sender": "b@co.com",
+                    "recipients": ["a@co.com"],
+                    "timestamp": "2026-04-01T11:00:00Z",
+                    "subject": "Second",
+                    "body": "Short second email unique marker em2only.",
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    chunks = chunk_emails(parse_emails(emails_path), settings)
+    em1_chunks = [c for c in chunks if c.source_ref == "em-1"]
+    em2_chunks = [c for c in chunks if c.source_ref == "em-2"]
+
+    assert len(em1_chunks) == 2
+    assert len(em2_chunks) == 1
+    assert all(c.source_type == "EMAIL" and c.locator == "" for c in chunks)
+    assert all("em2only" not in c.text for c in em1_chunks)
+    assert all("em1tok" not in c.text for c in em2_chunks)
+
+
+def test_chunk_slack_uses_context_window_and_cites_only_anchor_id(tmp_path: Path) -> None:
+    settings = RetrievalSettings(
+        chunk_size_tokens=500,
+        chunk_overlap_tokens=80,
+        slack_context_window=2,
+    )
+    slack_path = tmp_path / "messages.json"
+    slack_path.write_text(
+        json.dumps(
+            [
+                {
+                    "message_id": f"c1-m{i}",
+                    "channel": "eng",
+                    "user": f"u{i}",
+                    "ts": f"177358320{i}",
+                    "text": f"Eng message {i}",
+                }
+                for i in range(6)
+            ]
+            + [
+                {
+                    "message_id": "c1-thread-root",
+                    "channel": "eng",
+                    "user": "u1",
+                    "ts": "1773583300",
+                    "text": "Thread root topic",
+                },
+                {
+                    "message_id": "c1-thread-r1",
+                    "channel": "eng",
+                    "user": "u2",
+                    "ts": "1773583310",
+                    "thread_ts": "1773583300",
+                    "text": "Thread reply one",
+                },
+                {
+                    "message_id": "c2-other",
+                    "channel": "random",
+                    "user": "u9",
+                    "ts": "1773583203",
+                    "text": "Random channel secret",
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    chunks = chunk_slack_messages(parse_slack_messages(slack_path), settings)
+    by_anchor = {c.source_ref: c for c in chunks}
+
+    # Anchor c1-m3 must include +-2 in #eng top-level (m1, m2, m3, m4, m5), not m0 or #random
+    c3 = by_anchor["c1-m3"]
+    assert c3.source_type == "SLACK"
+    assert c3.source_ref == "c1-m3"
+    assert c3.locator == ""
+    assert c3.metadata["anchor_message_id"] == "c1-m3"
+    assert c3.metadata["message_id"] == "c1-m3"
+    assert "c1-m2" not in json.dumps(c3.metadata)
+    assert "c1-m4" not in json.dumps(c3.metadata)
+    assert "Eng message 1" in c3.text
+    assert "Eng message 5" in c3.text
+    assert "Eng message 0" not in c3.text
+    assert "Random channel secret" not in c3.text
+    assert "Thread reply one" not in c3.text
+
+    # Thread reply stays scoped to its thread (root + reply), not #random or unrelated channel msgs
+    tr1 = by_anchor["c1-thread-r1"]
+    assert tr1.source_ref == "c1-thread-r1"
+    assert "Thread root topic" in tr1.text
+    assert "Thread reply one" in tr1.text
+    assert "Eng message 5" not in tr1.text
+
+    # #random message stays isolated
+    rand = by_anchor["c2-other"]
+    assert "Eng message" not in rand.text
+
+
+def test_chunk_items_propagates_attachment_parent_metadata_and_validates_bounds(
+    tmp_path: Path,
+) -> None:
+    emails_dir = tmp_path / "emails"
+    att_dir = emails_dir / "attachments"
+    att_dir.mkdir(parents=True)
+    _write_sample_pdf(att_dir / "brief.pdf", ["Attachment briefing line."])
+
+    emails_path = emails_dir / "emails.json"
+    emails_path.write_text(
+        json.dumps(
+            [
+                {
+                    "email_id": "em-parent-99",
+                    "sender": "exec@co.com",
+                    "recipients": ["ops@co.com"],
+                    "timestamp": "2026-04-03T12:00:00Z",
+                    "subject": "Briefing",
+                    "body": "Attached is the briefing.",
+                    "attachments": ["brief.pdf"],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    emails = parse_emails(emails_path, source_id="emails/emails.json")
+    attachments = parse_email_attachments(emails, emails_path=emails_path, raw_root=tmp_path)
+    chunks = chunk_items([*emails, *attachments], RetrievalSettings())
+
+    att_chunks = [c for c in chunks if c.source_type == "PDF"]
+    assert len(att_chunks) == 1
+    assert att_chunks[0].metadata["parent_email_id"] == "em-parent-99"
+    assert att_chunks[0].locator == "p1"
+    assert count_tokens(att_chunks[0].text) > 0
+
+    with pytest.raises(ChunkingError):
+        split_text_with_overlap("hello world", chunk_size_tokens=0, chunk_overlap_tokens=0)

@@ -1,5 +1,17 @@
-"""Public exports for RagQuest document ingestion Cycle 1."""
+"""Public exports for RagQuest document ingestion (Cycle 1 & Cycle 2)."""
 
+from core.ingest.chunk import (
+    Chunk,
+    ParsedItem,
+    chunk_docx_sections,
+    chunk_emails,
+    chunk_items,
+    chunk_pdf_pages,
+    chunk_slack_messages,
+    chunk_text_sections,
+    count_tokens,
+    split_text_with_overlap,
+)
 from core.ingest.config import DEFAULT_CONFIG_PATH, RetrievalSettings, load_retrieval_settings
 from core.ingest.detect import DetectedSource, SourceType, classify_source_type, detect_sources
 from core.ingest.exceptions import (
@@ -13,26 +25,63 @@ from core.ingest.exceptions import (
     SourceDetectionError,
     UnsupportedFormatError,
 )
+from core.ingest.parse_docx import DocxSection, parse_docx
 from core.ingest.parse_pdf import PDFPage, parse_pdf, table_to_markdown
+from core.ingest.parse_text import (
+    EmailRecord,
+    SlackMessage,
+    TextSection,
+    normalize_utc_timestamp,
+    parse_attachment_file,
+    parse_email_attachments,
+    parse_emails,
+    parse_markdown,
+    parse_slack_messages,
+    parse_text_file,
+    resolve_email_attachment_path,
+)
 
 __all__ = [
+    "Chunk",
     "ChunkingError",
     "DEFAULT_CONFIG_PATH",
     "DetectedSource",
     "DocumentParseError",
+    "DocxSection",
+    "EmailRecord",
     "EmbeddingError",
     "IndexingError",
     "IngestConfigurationError",
     "IngestError",
     "ManifestError",
     "PDFPage",
+    "ParsedItem",
     "RetrievalSettings",
+    "SlackMessage",
     "SourceDetectionError",
     "SourceType",
+    "TextSection",
     "UnsupportedFormatError",
+    "chunk_docx_sections",
+    "chunk_emails",
+    "chunk_items",
+    "chunk_pdf_pages",
+    "chunk_slack_messages",
+    "chunk_text_sections",
     "classify_source_type",
+    "count_tokens",
     "detect_sources",
     "load_retrieval_settings",
+    "normalize_utc_timestamp",
+    "parse_attachment_file",
+    "parse_docx",
+    "parse_email_attachments",
+    "parse_emails",
+    "parse_markdown",
     "parse_pdf",
+    "parse_slack_messages",
+    "parse_text_file",
+    "resolve_email_attachment_path",
+    "split_text_with_overlap",
     "table_to_markdown",
 ]
