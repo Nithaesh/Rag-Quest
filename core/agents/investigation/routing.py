@@ -1,0 +1,82 @@
+"""Conditional routing and deterministic stopping rules for Stage 6."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from core.agents.investigation.config import InvestigationConfig
+from core.agents.investigation.models import HypothesisStatus
+from core.agents.investigation.state import InvestigationState
+
+
+def evaluate_stopping_decision(
+    state: InvestigationState,
+    *,
+    has_available_tools: bool,
+) -> tuple[Literal["CONTINUE", "FINISH"], str, bool]:
+    """Decide whether to continue the investigation loop or proceed to grounding.
+
+    Returns ``(decision, reason, budget_exhausted)``.
+    """
+    cfg = InvestigationConfig.model_validate(state.get("config") or {})
+    iteration_count = state.get("iteration_count", 0)
+    tool_call_count = state.get("tool_call_count", 0)
+    last_calls = state.get("last_iteration_tool_calls", 0)
+
+    if iteration_count >= cfg.max_iterations:
+        return (
+            "FINISH",
+            f"Reached maximum investigation iterations ({cfg.max_iterations}).",
+            True,
+        )
+
+    if tool_call_count >= cfg.max_tool_calls:
+        return (
+            "FINISH",
+            f"Reached maximum tool-call budget ({cfg.max_tool_calls}).",
+            True,
+        )
+
+    if not has_available_tools:
+        return (
+            "FINISH",
+            "No available tools remain in the current execution mode.",
+            True,
+        )
+
+    hypotheses = state.get("hypotheses") or []
+    unresolved = [
+        h
+        for h in hypotheses
+        if h.get("status") in (HypothesisStatus.OPEN.value, HypothesisStatus.INCONCLUSIVE.value)
+    ]
+    gaps = state.get("evidence_gaps") or []
+
+    if hypotheses and not unresolved and not gaps:
+        return (
+            "FINISH",
+            "All hypotheses have been resolved with supporting or contradicting evidence.",
+            False,
+        )
+
+    if iteration_count >= 1 and last_calls == 0:
+        return (
+            "FINISH",
+            "No new non-duplicate tool calls were executed in the last iteration.",
+            False,
+        )
+
+    return (
+        "CONTINUE",
+        "Unresolved hypotheses or evidence gaps remain within budget.",
+        False,
+    )
+
+
+def route_after_decision(
+    state: InvestigationState,
+) -> Literal["plan_investigation", "ground_investigation_findings"]:
+    """LangGraph conditional edge router after ``decide_next_step``."""
+    if state.get("next_decision") == "CONTINUE":
+        return "plan_investigation"
+    return "ground_investigation_findings"

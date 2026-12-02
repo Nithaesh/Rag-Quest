@@ -1,0 +1,8 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "qa_agent": "./core/agents/qa_graph.py:graph",
+    "investigation_agent": "./core/agents/investigation/graph.py:graph"
+  },
+  "env": ".env"
+}
