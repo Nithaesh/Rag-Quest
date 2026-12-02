@@ -46,16 +46,12 @@ class _ScriptedModel(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=msg)])
 
 
-def test_integrated_registry_registers_dev_a_and_keeps_b_missing_in_real_mode() -> None:
-    registry = create_integrated_registry(mode="real", load_env=False)
+def test_integrated_registry_registers_dev_a_and_dev_b_in_real_mode() -> None:
+    from core.agents.tool_registry import create_default_registry
 
-    assert registry.get("search_documents").is_available("real") is True
-    assert registry.get("search_comms").is_available("real") is True
-    assert registry.get("get_source_catalog").is_available("real") is True
-
-    # Developer B tools remain honestly unavailable in real mode (never fall back to mocks)
+    default_registry = create_default_registry(mode="real", load_env=False)
     for b_tool in ("query_sql", "search_logs", "resolve_entity", "build_timeline"):
-        assert registry.get(b_tool).is_available("real") is False
+        assert default_registry.get(b_tool).is_available("real") is False
         sample_args = {
             "query_sql": {"question": "test"},
             "search_logs": {"query": "test"},
@@ -63,7 +59,22 @@ def test_integrated_registry_registers_dev_a_and_keeps_b_missing_in_real_mode() 
             "build_timeline": {"entity_ids": ["1"]},
         }
         with pytest.raises(MissingToolImplementationError):
-            registry.execute(b_tool, sample_args[b_tool])
+            default_registry.execute(b_tool, sample_args[b_tool])
+
+    registry = create_integrated_registry(mode="real", load_env=False)
+    for tool_name in (
+        "search_documents",
+        "search_comms",
+        "get_source_catalog",
+        "query_sql",
+        "run_validated_sql",
+        "search_logs",
+        "resolve_entity",
+        "build_timeline",
+        "get_schema_cards",
+        "verify_claims",
+    ):
+        assert registry.get(tool_name).is_available("real") is True
 
 
 def test_round1_qa_with_dev_a_contract_shape_and_evidence_lookup() -> None:

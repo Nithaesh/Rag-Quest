@@ -103,13 +103,24 @@ def _map_report_for_frontend(raw_report: dict[str, Any]) -> dict[str, Any]:
     conclusion = str(
         raw_report.get("grounded_conclusion") or raw_report.get("executive_summary") or ""
     )
+    timeline = list(raw_report.get("timeline") or [])
+    if not timeline:
+        timestamped = [e for e in evidence if e.get("timestamp")]
+        timestamped.sort(key=lambda item: str(item.get("timestamp") or ""))
+        timeline = [
+            {
+                "ts": str(e["timestamp"]),
+                "event": f"{e['text']} ({e['citation']})" if e.get("citation") else str(e["text"]),
+            }
+            for e in timestamped
+        ]
     return {
         "title": str(raw_report.get("objective") or raw_report.get("question") or "Investigation"),
         "summary": str(raw_report.get("executive_summary") or ""),
         "hypotheses": hypotheses,
         "ranked_root_causes": ranked_causes,
         "recommendations": list(raw_report.get("limitations") or []),
-        "timeline": [],
+        "timeline": timeline,
         "contradictions": list(raw_report.get("contradictions") or []),
         "gaps": list(raw_report.get("evidence_gaps") or []),
         "evidence": evidence,

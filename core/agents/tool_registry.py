@@ -583,12 +583,42 @@ def register_developer_a_tools(registry: ToolRegistry) -> list[str]:
     return attached
 
 
+def register_developer_b_tools(registry: ToolRegistry) -> list[str]:
+    """Attach Developer B's real structured, log, entity, timeline, and claim tools."""
+    from core.agents.developer_b_adapters import (
+        real_build_timeline,
+        real_get_schema_cards,
+        real_query_sql,
+        real_resolve_entity,
+        real_run_validated_sql,
+        real_search_logs,
+        real_verify_claims,
+    )
+
+    attached: list[str] = []
+    for name, fn in (
+        ("query_sql", real_query_sql),
+        ("run_validated_sql", real_run_validated_sql),
+        ("search_logs", real_search_logs),
+        ("resolve_entity", real_resolve_entity),
+        ("build_timeline", real_build_timeline),
+        ("get_schema_cards", real_get_schema_cards),
+        ("verify_claims", real_verify_claims),
+    ):
+        existing = registry.get(name)
+        if existing.real_fn is None:
+            registry.register_real(name, fn)
+            attached.append(name)
+    return attached
+
+
 def create_integrated_registry(
     mode: ToolMode | str | None = None,
     *,
     load_env: bool = True,
 ) -> ToolRegistry:
-    """Create a ``ToolRegistry`` with mocks plus Developer A's real retrieval tools."""
+    """Create a ``ToolRegistry`` with mocks plus Developer A and B real tools."""
     registry = create_default_registry(mode=mode, load_env=load_env)
     register_developer_a_tools(registry)
+    register_developer_b_tools(registry)
     return registry
