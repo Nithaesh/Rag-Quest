@@ -25,6 +25,7 @@ wheels/
 venv/
 ENV/
 env/
+.virtualenv/
 
 # Environment variables & secrets
 .env
@@ -50,7 +51,26 @@ htmlcov/
 *.log
 *.tmp
 *.bak
+*.parquet
+*.arrow
+*.faiss
+*.pkl
+/logs/
+
+# Raw dataset & derived Developer B storage/profile outputs (never commit)
+data/raw/mwi_dataset/
+data/raw/*
+!data/raw/.gitkeep
+data/store/*
+!data/store/.gitkeep
+data/profile/*
+!data/profile/.gitkeep
 
 # OS / Editor
 .DS_Store
 Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
