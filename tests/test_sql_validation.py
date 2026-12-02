@@ -60,7 +60,15 @@ class TestSQLValidationSecurity(unittest.TestCase):
             ("comment_block", "SELECT /* bypass */ emp_id FROM employees", None),
             ("unbound_injection_or", "SELECT emp_id FROM employees WHERE emp_id = 'EMP-001' OR '1'='1'", None),
             ("unbound_filter_literal", "SELECT payout_id FROM payouts WHERE status = 'PAID'", None),
+            ("unbound_between_literal", "SELECT payout_id FROM payouts WHERE net_inr BETWEEN 100 AND 5000", None),
+            ("bare_true_predicate", "SELECT emp_id FROM employees WHERE TRUE", None),
+            ("bare_or_literal", "SELECT emp_id FROM employees WHERE emp_id = ? OR 1", ["EMP-001"]),
+            ("excessive_params", "SELECT emp_id FROM employees WHERE emp_id = ?", ["EMP-001"] * 101),
+            ("oversized_sql", "SELECT emp_id FROM employees WHERE emp_id IN (" + ",".join(["?"] * 4500) + ")", None),
+            ("too_many_ctes", "WITH a AS (SELECT emp_id FROM employees), b AS (SELECT emp_id FROM a), c AS (SELECT emp_id FROM b), d AS (SELECT emp_id FROM c) SELECT emp_id FROM d", None),
+            ("too_many_joins", "SELECT a.emp_id FROM employees a JOIN employees b ON a.emp_id = b.emp_id JOIN employees c ON a.emp_id = c.emp_id JOIN employees d ON a.emp_id = d.emp_id JOIN employees e ON a.emp_id = e.emp_id JOIN employees f ON a.emp_id = f.emp_id JOIN employees g ON a.emp_id = g.emp_id", None),
             ("select_star_blocked", "SELECT * FROM employees", None),
+            ("table_star_blocked", "SELECT payouts.* FROM payouts", None),
             ("unauth_column", "SELECT secret_col FROM employees", None),
             ("param_count_mismatch", "SELECT emp_id FROM employees WHERE emp_id = ?", []),
             ("named_param_rejected", "SELECT emp_id FROM employees WHERE emp_id = $id", None),
@@ -100,6 +108,29 @@ class TestSQLValidationSecurity(unittest.TestCase):
             params=["Partner"],
         )
         self.assertEqual(cte_v.referenced_tables, ["creators", "payouts"])
+
+        quoted_v = validate_sql(
+            'SELECT "EMP_ID", "NAME" FROM "EMPLOYEES" WHERE "DEPARTMENT" = ?',
+            SAMPLE_SCHEMA,
+            params=["Finance"],
+        )
+        self.assertEqual(quoted_v.referenced_tables, ["employees"])
+
+        # Compound AND / OR predicates + UNION regression check
+        compound_v = validate_sql(
+            "SELECT payout_id, net_inr FROM payouts WHERE status = ? AND (net_inr >= ? OR approved_by = ?)",
+            SAMPLE_SCHEMA,
+            params=["PAID", 1000, "EMP-040"],
+        )
+        self.assertEqual(compound_v.referenced_tables, ["payouts"])
+
+        union_v = validate_sql(
+            "SELECT emp_id AS actor_id FROM employees WHERE department = ? "
+            "UNION ALL SELECT creator_id AS actor_id FROM creators WHERE tier = ?",
+            SAMPLE_SCHEMA,
+            params=["Finance", "Partner"],
+        )
+        self.assertEqual(union_v.referenced_tables, ["creators", "employees"])
 
 
 @unittest.skipUnless(is_duckdb_available(), "duckdb package unavailable")
@@ -172,6 +203,20 @@ class TestDivision3IntegrationWithDuckDB(unittest.TestCase):
         self.assertTrue(ap["contributing_keys_truncated"])
         self.assertTrue(all(k.startswith("[SQL: payouts:PAY-") for k in ap["contributing_primary_keys"]))
 
+        # Verify CTE aggregate provenance preserves WITH parameters accurately
+        cte_agg = run_validated_sql(
+            self.store,
+            "WITH target_creators AS (SELECT creator_id FROM creators WHERE tier = ?) "
+            "SELECT COUNT(*) AS cnt FROM payouts p JOIN target_creators tc ON p.creator_id = tc.creator_id",
+            params=["Partner"],
+            sqlite_path=REAL_DB,
+        )
+        self.assertTrue(cte_agg["success"], msg=str(cte_agg.get("error")))
+        cte_ap = cte_agg["provenance"]["aggregate_provenance"]
+        self.assertEqual(cte_ap["contributing_record_count"], cte_agg["data"]["rows"][0]["cnt"])
+        self.assertGreater(cte_ap["contributing_record_count"], 0)
+        self.assertGreater(len(cte_ap["contributing_primary_keys"]), 0)
+
     def test_query_sql_nl2sql_repair_and_out_of_scope_clarification(self) -> None:
         # Real NL-to-SQL detail query
         res = query_sql(
@@ -220,52 +265,62 @@ class TestDivision3IntegrationWithDuckDB(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(repaired["query_metadata"]["repair_attempts"], 1)
 
-    def test_timeout_protection_on_slow_query(self) -> None:
-        # Simulate slow query execution via conn.interrupt hook or mock execute raising InterruptException
-        with mock.patch.object(self.store, "connect") as mock_conn_ctx:
-            fake_conn = mock.MagicMock()
+    def test_real_duckdb_timeout_interruption_and_concurrent_isolation(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+        import time
 
-            def slow_exec(*_args, **_kwargs):
-                import time
-                time.sleep(0.3)
-                raise RuntimeError("interrupted")
+        # Real expensive multi-way DuckDB self-join on transactions (2500 rows joined on item_type & status)
+        expensive_sql = (
+            "SELECT a.txn_id, b.txn_id AS b_id "
+            "FROM transactions a "
+            "JOIN transactions b ON a.item_type = b.item_type "
+            "JOIN transactions c ON a.status = c.status "
+            "ORDER BY a.amount_inr DESC LIMIT 10"
+        )
+        fast_sql = "SELECT emp_id, department FROM employees WHERE department = ? ORDER BY emp_id LIMIT 10"
 
-            fake_conn.execute.side_effect = slow_exec
-            mock_conn_ctx.return_value.__enter__.return_value = fake_conn
-
-            # Patch build_schema_cards_from_duckdb to avoid calling mocked store.connect
-            cards = build_schema_cards_from_duckdb(self.store, sqlite_path=REAL_DB) if False else None
-            self.assertIsNone(cards)
-
-        # Clean timeout test using real cards and mocked execution connection
-        real_cards = build_schema_cards_from_duckdb(self.store, sqlite_path=REAL_DB)
-        with mock.patch("core.structured.tools.build_schema_cards_from_duckdb", return_value=real_cards):
-            with mock.patch.object(self.store, "connect") as mock_ctx:
-                fake_conn = mock.MagicMock()
-                event = {"interrupted": False}
-
-                def fake_interrupt():
-                    event["interrupted"] = True
-
-                def slow_exec(*_a, **_k):
-                    import time
-                    for _ in range(20):
-                        if event["interrupted"]:
-                            raise RuntimeError("Query interrupted")
-                        time.sleep(0.02)
-                    return fake_conn
-
-                fake_conn.interrupt.side_effect = fake_interrupt
-                fake_conn.execute.side_effect = slow_exec
-                mock_ctx.return_value.__enter__.return_value = fake_conn
-
-                resp = run_validated_sql(
+        t0 = time.perf_counter()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            slow_future = pool.submit(
+                run_validated_sql,
+                self.store,
+                expensive_sql,
+                timeout_seconds=0.05,
+                sqlite_path=REAL_DB,
+            )
+            fast_futures = [
+                pool.submit(
+                    run_validated_sql,
                     self.store,
-                    "SELECT emp_id FROM employees",
-                    timeout_seconds=0.05,
+                    fast_sql,
+                    params=["Finance"],
+                    timeout_seconds=5.0,
+                    sqlite_path=REAL_DB,
                 )
-                self.assertFalse(resp["success"])
-                self.assertEqual(resp["error"]["code"], "QUERY_TIMEOUT")
+                for _ in range(3)
+            ]
+            slow_resp = slow_future.result(timeout=10)
+            fast_resps = [f.result(timeout=10) for f in fast_futures]
+
+        elapsed = time.perf_counter() - t0
+        self.assertFalse(slow_resp["success"])
+        self.assertEqual(slow_resp["error"]["code"], "QUERY_TIMEOUT")
+        self.assertLess(elapsed, 3.0)
+
+        # Concurrent fast queries must succeed without accidental interruption
+        for fresp in fast_resps:
+            self.assertTrue(fresp["success"], msg=str(fresp.get("error")))
+            self.assertGreater(fresp["data"]["row_count"], 0)
+
+        # Store remains fully usable on subsequent read-only queries after real interruption
+        after_resp = run_validated_sql(
+            self.store,
+            "SELECT COUNT(*) AS cnt FROM payouts WHERE status = ?",
+            params=["PAID"],
+            sqlite_path=REAL_DB,
+        )
+        self.assertTrue(after_resp["success"])
+        self.assertGreater(after_resp["data"]["rows"][0]["cnt"], 0)
 
 
 class TestSearchLogsTool(unittest.TestCase):

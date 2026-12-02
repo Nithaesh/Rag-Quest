@@ -52,8 +52,10 @@ from core.structured.schema import (
 )
 from core.structured.tools import (
     ToolResponse,
+    build_timeline,
     get_schema_cards,
     query_sql,
+    resolve_entity,
     run_validated_sql,
     search_logs,
 )
@@ -80,6 +82,7 @@ __all__ = [
     "ToolResponse",
     "ValidatedSQL",
     "build_schema_cards_from_duckdb",
+    "build_timeline",
     "compute_file_sha256",
     "detect_file_format",
     "discover_files",
@@ -101,6 +104,7 @@ __all__ = [
     "profile_sqlite_database",
     "query_sql",
     "read_sqlite_source_snapshot",
+    "resolve_entity",
     "run_validated_sql",
     "search_logs",
     "select_relevant_schema_cards",

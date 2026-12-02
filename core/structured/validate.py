@@ -19,6 +19,7 @@ logging.getLogger("sqlglot").setLevel(logging.ERROR)
 DEFAULT_MAX_ROWS = 100
 ABSOLUTE_MAX_ROWS = 500
 MAX_SQL_LENGTH = 8000
+MAX_PARAMS = 100
 MAX_JOINS = 5
 MAX_CTES = 3
 MAX_SUBQUERIES = 3
@@ -237,6 +238,8 @@ def _validate_params(params: Sequence[Any] | None) -> list[Any]:
         return []
     if isinstance(params, (str, bytes, dict)):
         raise SQLValidationError("Parameters must be a sequence (list/tuple), not string/bytes/dict.", code="INVALID_PARAMS")
+    if len(params) > MAX_PARAMS:
+        raise SQLValidationError(f"Parameter count ({len(params)}) exceeds maximum ({MAX_PARAMS}).", code="PARAM_LIMIT_EXCEEDED")
     clean: list[Any] = []
     for idx, val in enumerate(params):
         if val is None or isinstance(val, (bool, int, str)):
@@ -446,7 +449,10 @@ def _validate_select_tree(
             clause = node.find(clause_type)
             if clause is None or clause.find_ancestor(exp.Select) is not node:
                 continue
-            for cmp_node in clause.find_all(exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE, exp.Like, exp.ILike, exp.In):
+            for bool_lit in clause.find_all(exp.Boolean):
+                if bool_lit.find_ancestor(exp.Select) is node and isinstance(bool_lit.parent, (exp.Where, exp.Having, exp.And, exp.Or, exp.Not)):
+                    raise SQLValidationError("Constant boolean filter predicates are prohibited.", code="CONSTANT_FILTER_PROHIBITED")
+            for cmp_node in clause.find_all(exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE, exp.Like, exp.ILike, exp.In, exp.Between):
                 if cmp_node.find_ancestor(exp.Select) is not node:
                     continue
                 # Reject constant tautologies like 1=1 or 'a'='a'
@@ -461,6 +467,9 @@ def _validate_select_tree(
                             "Filter literals must use '?' parameter binding instead of inline values.",
                             code="UNBOUND_FILTER_LITERAL",
                         )
+            for bare_lit in clause.find_all(exp.Literal):
+                if bare_lit.find_ancestor(exp.Select) is node and isinstance(bare_lit.parent, (exp.Where, exp.Having, exp.And, exp.Or, exp.Not)):
+                    raise SQLValidationError("Bare constant filter literals are prohibited.", code="CONSTANT_FILTER_PROHIBITED")
 
     # Detect aggregate functions in this SELECT
     is_agg = False
@@ -515,7 +524,7 @@ def validate_sql(
                 f"Prohibited SQL construct '{type(node).__name__}' detected.",
                 code="PROHIBITED_CONSTRUCT",
             )
-        if isinstance(node, exp.Func):
+        if isinstance(node, exp.Func) and not isinstance(node, (exp.And, exp.Or)):
             fname = node.sql_name().lower()
             if fname not in _ALLOWED_FUNC_NAMES and not (_ALLOWED_FUNC_CLASSES and isinstance(node, _ALLOWED_FUNC_CLASSES)):
                 raise SQLValidationError(

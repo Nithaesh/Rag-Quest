@@ -235,6 +235,25 @@ class TestDuckDBStoreAndSchema(unittest.TestCase):
             self.assertEqual(sorted(store.list_tables()), ["custom_unrelated", "items"])
             self.assertEqual(store.fetch_rows("SELECT * FROM custom_unrelated"), [{"k": "keep", "v": 99}])
 
+    @unittest.skipUnless(is_duckdb_available(), "duckdb package unavailable")
+    def test_concurrent_read_only_connections(self) -> None:
+        if not REAL_DB.exists():
+            self.skipTest("Official MWI dataset SQLite DB not present")
+        from concurrent.futures import ThreadPoolExecutor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = DuckDBStore(Path(tmp) / "concurrent.duckdb")
+            store.import_sqlite_database(REAL_DB, project_root=PROJECT_ROOT)
+
+            def run_q(tbl: str) -> int:
+                rows = store.fetch_rows(f'SELECT COUNT(*) AS c FROM "{tbl}"')
+                return int(rows[0]["c"])
+
+            targets = ["employees", "creators", "payouts", "transactions"] * 2
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                counts = list(pool.map(run_q, targets))
+            self.assertEqual(counts, [60, 120, 300, 2500] * 2)
+
 
 if __name__ == "__main__":
     unittest.main()

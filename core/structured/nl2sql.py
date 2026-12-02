@@ -74,6 +74,20 @@ def _deterministic_sql_generator(
             code="OUT_OF_SQL_SCHEMA_SCOPE",
         )
 
+    # Clarify genuinely ambiguous status queries lacking a target entity/table noun
+    has_table_hint = any(
+        tok in q_low
+        for tok in (
+            "payout", "creator", "kyc", "employee", "staff", "transaction", "txn",
+            "strike", "dmca", "override", "fraud", "incident", "permission", "agency", "project", "channel",
+        )
+    ) or any(pat.search(question) for _, _, pat in _ID_PATTERNS)
+    if not has_table_hint:
+        raise SQLValidationError(
+            "Question is ambiguous because it does not identify which MWI table or entity (e.g., payouts, creators, transactions, employees) to query.",
+            code="AMBIGUOUS_SCHEMA_QUESTION",
+        )
+
     # Extract top-N if requested
     top_m = _TOP_N_RE.search(question)
     req_limit = int(top_m.group(1)) if top_m else 50
@@ -151,10 +165,34 @@ def _deterministic_sql_generator(
                 break
 
     if "status" in p_cols:
-        for st in ("PAID", "PENDING", "FAILED", "COMPLETED", "SUCCESS", "OPEN", "RESOLVED", "ACTIVE"):
+        for st in (
+            "PAID",
+            "PENDING",
+            "FROZEN",
+            "FAILED_REVERSAL",
+            "REFUNDED",
+            "FAILED",
+            "COMPLETED",
+            "SUCCESS",
+            "OPEN",
+            "RESOLVED",
+            "APPEALED",
+            "ACTIVE",
+            "DELAYED",
+        ):
             if re.search(rf"\b{st.lower()}\b", q_low):
                 where_clauses.append("LOWER(t.status) = ?")
                 params.append(st.lower())
+                break
+
+    if "approved_by" in p_cols and ("unapproved" in q_low or "without approver" in q_low or "missing approved_by" in q_low):
+        where_clauses.append("t.approved_by IS NULL")
+
+    if "severity" in p_cols:
+        for sev in ("SEV-1", "SEV-2", "SEV-3"):
+            if sev.lower() in q_low:
+                where_clauses.append("UPPER(t.severity) = ?")
+                params.append(sev)
                 break
 
     # Date window filters (Q3 2026 or explicit ISO dates)
@@ -290,7 +328,11 @@ def plan_and_validate_nl_sql(
                 validated_sql=None,
                 selected_cards=selected_names,
                 repair_attempts=attempts,
-                clarification_needed=exc.code in {"UNSUPPORTED_SCHEMA_QUESTION", "OUT_OF_SQL_SCHEMA_SCOPE"},
+                clarification_needed=exc.code in {
+                    "UNSUPPORTED_SCHEMA_QUESTION",
+                    "OUT_OF_SQL_SCHEMA_SCOPE",
+                    "AMBIGUOUS_SCHEMA_QUESTION",
+                },
                 error_code=exc.code,
                 error_message=exc.message,
             )

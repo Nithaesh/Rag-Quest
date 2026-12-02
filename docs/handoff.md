@@ -14,6 +14,8 @@
 | `query_sql` | `(store, question, *, max_rows=100, timeout_seconds=5.0, max_repairs=2, generator_fn=None, sqlite_path=None) -> dict` | Schema-card selection -> NL-to-SQL -> validation/repair -> read-only execution |
 | `run_validated_sql` | `(store, sql, params=None, *, max_rows=100, timeout_seconds=5.0, include_contributing_keys=True, keys_limit=100, allow_select_star=False, require_bound_filters=True, sqlite_path=None) -> dict` | Validate SQL AST/allowlists/params and execute read-only |
 | `search_logs` | `(logs_dir, *, query_text=None, log_files=None, start_utc=None, end_utc=None, actor=None, creator_id=None, resource=None, status=None, tag=None, limit=50, offset=0, dataset_root=None) -> dict` | Stream/filter structured & prose logs with physical line locators |
+| `resolve_entity` | `(name_or_id, *, store=None, logs_dir=None, emails_dir=None, slack_dir=None, dataset_root=None, include_log_candidates=True, max_candidates=25, index=None) -> dict` | Deterministic 3-tier entity/identifier resolution without fuzzy merging (Div 4) |
+| `build_timeline` | `(entity_ids, *, start=None, end=None, store=None, logs_dir=None, emails_dir=None, slack_dir=None, dataset_root=None, include_candidate_links=True, limit=200, offset=0, index=None) -> dict` | Cross-source chronological UTC timeline preserving unparsed/ambiguous events (Div 4) |
 
 ---
 
@@ -60,3 +62,43 @@ Every tool returns `ToolResponse.to_dict()`:
 3. **Cross-Source Correlation (Developer C + B):** Link the SQL/log entity IDs (e.g., `creator_id` / `emp_id` / `actor_ip`) across `search_logs` (`[LOG: <file>:<line>]`) and SQLite/DuckDB (`[SQL: <table>:<pk>]`).
 4. **Evidence Assembly (Developer B + C):** Verify both `[DOC: ...]` (A) and `[SQL: ...]` / `[LOG: ...]` (B) references coexist in Developer C's evidence pool without aggregate rows masquerading as row citations.
 5. **Traceable Answer (Developer C):** Produce a final answer asserting only facts backed by verified A/B citations and explicitly flagging any missing/ambiguous items.
+
+
+---
+
+## 6. Division 4 Cross-Team Contract Mapping Notes (`resolve_entity`, `build_timeline`)
+
+Read-only inspection of Developer C's `origin/developer-c/llm-foundation:core/agents/tool_models.py` confirms:
+- `ResolveEntityInput(name_or_id: str)` matches Developer B's primary `name_or_id` parameter in [`resolve_entity`](../core/structured/tools.py) and [`resolve_entity_records`](../core/entities/resolve.py).
+- `BuildTimelineInput(entity_ids: list[str], start: str | None = None, end: str | None = None)` matches Developer B's `entity_ids`, `start`, and `end` parameters in [`build_timeline`](../core/structured/tools.py) and [`build_entity_timeline`](../core/entities/timeline.py).
+- **Division 6 Adapter Needed:** Developer C's registry wraps all tool outputs in Pydantic `ToolResult(success, tool_name, mode, data, evidence: list[Evidence], error: str | None, metadata)` with `extra="forbid"` input models, whereas Developer B tools return `ToolResponse.to_dict()` and accept injected local store/data paths (`store`, `logs_dir`, `emails_dir`, `slack_dir`). Before Division 6 wiring, a thin adapter layer must inject local data stores and translate `ToolResponse` -> `ToolResult` / `Evidence`, while preserving ambiguity (`ambiguous`, `candidate`, `conflict`) and separating unparsed/ambiguous timeline events from chronologically sorted UTC events.
+
+
+---
+
+## 7. Division 5 Evidence, Locator Verification & Contradiction Contracts (`core/evidence/`)
+
+- **Core Evidence API (`core/evidence/__init__.py`):**
+  - `EvidenceStore` / `EvidenceRecord` / `make_source_evidence` / `make_derived_evidence`: distinguishes original source records (`EV-SRC-*`) cleanly from derived query results (`EV-QRY-*`) and aggregate summaries (`EV-AGG-*`, `original_locator=None`), bounds content (`MAX_CONTENT_CHARS=4000`), and exposes `EvidenceRecord.to_c_evidence_dict()` for Division 6 C `Evidence` projection.
+  - `verify_source_locator` / `verify_structured_claims`: verifies `[SQL: <table>:<pk>]`, `[LOG: <filename>:<line>]` (with path traversal blocking, CSV line 1 header rejection, and multiline CSV span resolution), `[EMAIL: <email_id>]`, and `[SLACK: <message_id>]` (preserving `thread_ts_status="missing"`). Document locators (`[DOC: ...]`) explicitly return `verification_status="unsupported"` (`owner="developer-a"`).
+  - `build_derivation_provenance` / `decimal_sum` / `decimal_avg`: preserves `Decimal` currency precision, redacts sensitive parameters, tracks missing vs verified DuckDB snapshots, and paginates contributing primary keys.
+  - `detect_contradiction_candidates`: scans strictly within an explicitly supplied `EvidenceStore` / `evidence_ids` pool, enforces currency/unit compatibility checks (`UnassessedComparison`), never merges or compares unrelated subjects/transient events, and sets `adjudicated=False`.
+- **Developer C `VerifyClaimsInput(claims, store)` Alignment:** Developer B's [`verify_structured_claims`](../core/evidence/verify.py) checks attached structured citation locators only and explicitly delegates semantic claim grounding to Developer C and document citations to Developer A.
+
+
+---
+
+## 8. Verified Pre-Integration Release State (Stabilisation Gate Passed)
+
+- **Release Branch / Snapshot Target:** `developer-b` (`origin/developer-b`).
+- **Verified Stabilisation Fixes Applied:**
+  - Removed unused imports in `core/entities/timeline.py` (`DEF-STAB-01`).
+  - Fixed `sqlglot 30.36.0` AST connector check in `core/structured/validate.py` (`exp.And`, `exp.Or` no longer falsely rejected as disallowed `exp.Func` calls, enabling compound `AND`/`OR` predicates, `DEF-STAB-02`).
+  - Expanded deterministic NL-to-SQL domain status/filter coverage (`FROZEN`, `FAILED_REVERSAL`, `REFUNDED`, `APPEALED`, `DELAYED`, `approved_by IS NULL`, `SEV-1/2/3`, and explicit `AMBIGUOUS_SCHEMA_QUESTION` clarification, `DEF-STAB-03`).
+  - Restricted contradiction currency/unit inference in `core/evidence/contradictions.py` away from ID columns (`payout_id`, etc.) (`DEF-STAB-04`).
+- **Verified Capabilities Summary (Divisions 1–5):**
+  - Full SQLite-to-DuckDB cell parity (`3,299` rows across `11` tables), atomic rollback across fresh/populated/repeated/metadata failure modes, physical log preservation across `6` sources (`48,000` records), `200` emails + `650` Slack messages (`8` `null` `thread_ts` preserved), `9,279` deterministic canonical entity/record IDs (`TP=4, FP=0, FN=0`), and bounded non-adjudicated `EvidenceStore` + locator verifier + `Decimal` provenance + contradiction scan (`Precision=1.0, Recall=1.0`).
+- **Remaining Cross-Team Items (Division 6 Scope):**
+  1. Thin Pydantic adapters translating Developer B `ToolResponse` / `EvidenceRecord` -> Developer C `ToolResult` / `Evidence` and matching `extra="forbid"` inputs (`GetSchemaCardsInput`, `RunValidatedSqlInput`, `SearchLogsInput`, `VerifyClaimsInput`).
+  2. Shared `.venv` alignment (`pytest`, `pydantic`, `langchain*` currently blocked by proxy HTTP 407).
+  3. Formal A/B/C sign-off on `INT-07` CSV header line offset, `source_type` taxonomy, `[DOC: ...]` delegation, and `packages/contracts/*`.

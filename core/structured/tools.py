@@ -7,10 +7,13 @@ import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 
 import sqlglot
 from sqlglot import exp
+
+if TYPE_CHECKING:
+    from core.entities.resolve import StructuredDataIndex
 
 from core.structured.duckdb_store import DuckDBStore
 from core.structured.logs import iter_log_records
@@ -62,24 +65,27 @@ def _extract_db_snapshot_info(store: DuckDBStore) -> dict[str, str | None]:
     return {"source_db_path": None, "source_db_sha256": None, "imported_at_utc": None}
 
 
-def _extract_where_params(ast: exp.Select, all_params: Sequence[Any]) -> list[Any]:
-    """Slice positional parameters belonging to FROM/JOIN/WHERE clauses (excluding SELECT/HAVING/LIMIT)."""
-    # Count '?' placeholders in WITH, FROM, JOIN, WHERE in AST traversal order
-    count_before_where = 0
+def _extract_provenance_query_params(ast: exp.Select, all_params: Sequence[Any]) -> list[Any]:
+    """Extract positional parameters belonging to WITH + FROM/JOIN/WHERE (excluding SELECT/HAVING/LIMIT)."""
     with_clause = ast.args.get("with_") or ast.args.get("with")
-    if isinstance(with_clause, exp.With):
-        count_before_where += len(list(with_clause.find_all(exp.Placeholder)))
+    with_count = len(list(with_clause.find_all(exp.Placeholder))) if isinstance(with_clause, exp.With) else 0
+
+    select_count = 0
     for expr in ast.expressions:
-        count_before_where += len(list(expr.find_all(exp.Placeholder)))
+        select_count += len(list(expr.find_all(exp.Placeholder)))
 
     from_clause = ast.args.get("from_") or ast.args.get("from")
     joins = list(ast.args.get("joins") or [])
     where_clause = ast.args.get("where")
-    clause_placeholders = 0
+    where_count = 0
     for part in [from_clause, *joins, where_clause]:
         if part is not None:
-            clause_placeholders += len(list(part.find_all(exp.Placeholder)))
-    return list(all_params[count_before_where : count_before_where + clause_placeholders])
+            where_count += len(list(part.find_all(exp.Placeholder)))
+
+    with_params = list(all_params[:with_count])
+    where_start = with_count + select_count
+    where_params = list(all_params[where_start : where_start + where_count])
+    return with_params + where_params
 
 
 def _compute_aggregate_provenance(
@@ -106,7 +112,7 @@ def _compute_aggregate_provenance(
         count_ast.set("having", None)
         count_ast.set("order", None)
         count_ast.set("limit", None)
-        where_params = _extract_where_params(ast, validated.params)
+        where_params = _extract_provenance_query_params(ast, validated.params)
         try:
             contributing_count = int(conn.execute(count_ast.sql(dialect="duckdb"), where_params).fetchone()[0])
         except Exception:
@@ -427,7 +433,7 @@ def run_validated_sql(
             success=False,
             tool_name="run_validated_sql",
             data=None,
-            error={"code": "DUCKDB_CONNECTION_ERROR", "message": str(exc)},
+            error={"code": "DUCKDB_CONNECTION_ERROR", "message": f"Database connection failed ({type(exc).__name__})."},
             source_references=[],
             query_metadata=validated.to_dict(),
             truncation={"truncated": False, "returned_count": 0},
@@ -666,3 +672,220 @@ def search_logs(
         },
         provenance={"locator_convention": "1-based physical line number per log file"},
     ).to_dict()
+
+
+def resolve_entity(
+    name_or_id: str | None,
+    *,
+    store: DuckDBStore | None = None,
+    logs_dir: str | Path | None = None,
+    emails_dir: str | Path | None = None,
+    slack_dir: str | Path | None = None,
+    dataset_root: str | Path | None = None,
+    include_log_candidates: bool = True,
+    max_candidates: int = 25,
+    index: StructuredDataIndex | None = None,
+) -> dict[str, Any]:
+    """Resolve an identifier, email, handle, name, or IP deterministically without fuzzy merging."""
+    t0 = time.perf_counter()
+    executed_at = _utc_now_iso()
+    snapshot_info = index.snapshot_info if index is not None else (_extract_db_snapshot_info(store) if store is not None else {})
+    try:
+        from core.entities.resolve import resolve_entity_records
+
+        res = resolve_entity_records(
+            name_or_id,
+            store=store,
+            logs_dir=logs_dir,
+            emails_dir=emails_dir,
+            slack_dir=slack_dir,
+            dataset_root=dataset_root,
+            include_log_candidates=include_log_candidates,
+            max_candidates=max_candidates,
+            index=index,
+        )
+        res_dict = res.to_dict()
+        if res.classification == "invalid_input":
+            return ToolResponse(
+                success=False,
+                tool_name="resolve_entity",
+                data=res_dict,
+                error={"code": "INVALID_ENTITY_QUERY", "message": res.reason},
+                source_references=[],
+                query_metadata={"name_or_id": name_or_id},
+                truncation={"truncated": False, "returned_count": 0},
+                execution_metadata={
+                    "executed_at_utc": executed_at,
+                    "duration_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                    "db_sha256": snapshot_info.get("source_db_sha256"),
+                    "read_only": True,
+                },
+                provenance=res.provenance,
+            ).to_dict()
+
+        return ToolResponse(
+            success=True,
+            tool_name="resolve_entity",
+            data=res_dict,
+            error=None,
+            source_references=list(res.source_references),
+            query_metadata={
+                "name_or_id": name_or_id,
+                "resolution_status": res.resolution_status,
+                "resolution_tier": res.resolution_tier,
+            },
+            truncation={
+                "truncated": len(res.candidate_matches) >= max_candidates,
+                "returned_count": len(res.candidate_matches) if res.candidate_matches else (1 if res.resolved_entity_id else 0),
+                "max_candidates": max_candidates,
+            },
+            execution_metadata={
+                "executed_at_utc": executed_at,
+                "duration_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                "db_sha256": snapshot_info.get("source_db_sha256"),
+                "read_only": True,
+            },
+            provenance=res.provenance,
+        ).to_dict()
+    except Exception as exc:
+        return ToolResponse(
+            success=False,
+            tool_name="resolve_entity",
+            data=None,
+            error={"code": "ENTITY_RESOLUTION_ERROR", "message": f"Entity resolution failed ({type(exc).__name__})."},
+            source_references=[],
+            query_metadata={"name_or_id": name_or_id},
+            truncation={"truncated": False, "returned_count": 0},
+            execution_metadata={
+                "executed_at_utc": executed_at,
+                "duration_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                "db_sha256": snapshot_info.get("source_db_sha256"),
+                "read_only": True,
+            },
+            provenance={"snapshot": snapshot_info},
+        ).to_dict()
+
+
+def build_timeline(
+    entity_ids: Sequence[str],
+    *,
+    start: str | None = None,
+    end: str | None = None,
+    store: DuckDBStore | None = None,
+    logs_dir: str | Path | None = None,
+    emails_dir: str | Path | None = None,
+    slack_dir: str | Path | None = None,
+    dataset_root: str | Path | None = None,
+    include_candidate_links: bool = True,
+    limit: int = 200,
+    offset: int = 0,
+    index: StructuredDataIndex | None = None,
+) -> dict[str, Any]:
+    """Construct a deterministic UTC chronological cross-source timeline preserving unparsed events."""
+    t0 = time.perf_counter()
+    executed_at = _utc_now_iso()
+    snapshot_info = index.snapshot_info if index is not None else (_extract_db_snapshot_info(store) if store is not None else {})
+    if not entity_ids or not any(str(e).strip() for e in entity_ids if e is not None):
+        return ToolResponse(
+            success=False,
+            tool_name="build_timeline",
+            data=None,
+            error={"code": "EMPTY_ENTITY_IDS", "message": "At least one non-empty entity_id must be provided."},
+            source_references=[],
+            query_metadata={"entity_ids": list(entity_ids or []), "start": start, "end": end},
+            truncation={"truncated": False, "returned_count": 0},
+            execution_metadata={
+                "executed_at_utc": executed_at,
+                "duration_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                "db_sha256": snapshot_info.get("source_db_sha256"),
+                "read_only": True,
+            },
+            provenance={"snapshot": snapshot_info},
+        ).to_dict()
+
+    try:
+        from core.entities.timeline import build_entity_timeline
+
+        tl = build_entity_timeline(
+            entity_ids,
+            start=start,
+            end=end,
+            store=store,
+            logs_dir=logs_dir,
+            emails_dir=emails_dir,
+            slack_dir=slack_dir,
+            dataset_root=dataset_root,
+            include_candidate_links=include_candidate_links,
+            limit=limit,
+            offset=offset,
+            index=index,
+        )
+        seen_refs: set[str] = set()
+        source_refs: list[str] = []
+        for ev in tl.events + tl.unparsed_or_ambiguous_events:
+            if ev.source_locator and ev.source_locator not in seen_refs:
+                seen_refs.add(ev.source_locator)
+                source_refs.append(ev.source_locator)
+
+        return ToolResponse(
+            success=True,
+            tool_name="build_timeline",
+            data=tl.to_dict(),
+            error=None,
+            source_references=source_refs,
+            query_metadata={
+                "entity_ids": tl.requested_entity_ids,
+                "resolved_target_ids": tl.resolved_target_ids,
+                "start_utc": tl.start_utc,
+                "end_utc": tl.end_utc,
+                "limit": tl.limit,
+                "offset": tl.offset,
+            },
+            truncation={
+                "truncated": tl.truncated,
+                "returned_count": tl.returned_count,
+                "total_matched_chronological": tl.total_matched_chronological,
+                "total_unparsed_or_ambiguous": tl.total_unparsed_or_ambiguous,
+            },
+            execution_metadata={
+                "executed_at_utc": executed_at,
+                "duration_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                "db_sha256": snapshot_info.get("source_db_sha256"),
+                "read_only": True,
+            },
+            provenance=tl.provenance,
+        ).to_dict()
+    except ValueError as exc:
+        return ToolResponse(
+            success=False,
+            tool_name="build_timeline",
+            data=None,
+            error={"code": "INVALID_TIME_FILTER", "message": str(exc)},
+            source_references=[],
+            query_metadata={"entity_ids": list(entity_ids), "start": start, "end": end},
+            truncation={"truncated": False, "returned_count": 0},
+            execution_metadata={
+                "executed_at_utc": executed_at,
+                "duration_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                "db_sha256": snapshot_info.get("source_db_sha256"),
+                "read_only": True,
+            },
+            provenance={"snapshot": snapshot_info},
+        ).to_dict()
+    except Exception as exc:
+        return ToolResponse(
+            success=False,
+            tool_name="build_timeline",
+            data=None,
+            error={"code": "TIMELINE_BUILD_ERROR", "message": f"Timeline build failed ({type(exc).__name__})."},
+            source_references=[],
+            query_metadata={"entity_ids": list(entity_ids), "start": start, "end": end},
+            truncation={"truncated": False, "returned_count": 0},
+            execution_metadata={
+                "executed_at_utc": executed_at,
+                "duration_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                "db_sha256": snapshot_info.get("source_db_sha256"),
+                "read_only": True,
+            },
+            provenance={"snapshot": snapshot_info},
+        ).to_dict()
