@@ -1,0 +1,271 @@
+{
+  "run_id": "run-mwi-q3-001",
+  "question": "Why did Media Wave Interactive lose ₹25 lakh in Q3?",
+  "trace": [
+    {
+      "run_id": "run-mwi-q3-001",
+      "step": "plan-1",
+      "kind": "plan",
+      "payload": {
+        "objective": "Test Q3 cost overrun, CDN outage, and billing discrepancy hypotheses."
+      },
+      "ts": "2026-11-12T10:00:00Z"
+    },
+    {
+      "run_id": "run-mwi-q3-001",
+      "step": "step-doc",
+      "kind": "tool_call",
+      "payload": {
+        "tool": "search_documents",
+        "source_type": "DOC",
+        "query": "Q3 budget variance CDN vendor Media Wave Interactive"
+      },
+      "ts": "2026-11-12T10:00:01Z"
+    },
+    {
+      "run_id": "run-mwi-q3-001",
+      "step": "step-doc",
+      "kind": "tool_result",
+      "payload": {
+        "tool": "search_documents",
+        "source_type": "DOC",
+        "evidence_ids": ["ev-doc-1"]
+      },
+      "ts": "2026-11-12T10:00:02Z"
+    },
+    {
+      "run_id": "run-mwi-q3-001",
+      "step": "step-sql",
+      "kind": "tool_call",
+      "payload": {
+        "tool": "query_sql",
+        "source_type": "SQL",
+        "sql": "SELECT quarter, category, amount_inr FROM q3_ledger WHERE entity = 'MWI';"
+      },
+      "ts": "2026-11-12T10:00:03Z"
+    },
+    {
+      "run_id": "run-mwi-q3-001",
+      "step": "step-sql",
+      "kind": "tool_result",
+      "payload": {
+        "tool": "query_sql",
+        "source_type": "SQL",
+        "evidence_ids": ["ev-sql-1"]
+      },
+      "ts": "2026-11-12T10:00:04Z"
+    },
+    {
+      "run_id": "run-mwi-q3-001",
+      "step": "step-log",
+      "kind": "tool_call",
+      "payload": {
+        "tool": "search_logs",
+        "source_type": "LOG",
+        "query": "egress spike origin_failover cloud_acl_audit"
+      },
+      "ts": "2026-11-12T10:00:05Z"
+    },
+    {
+      "run_id": "run-mwi-q3-001",
+      "step": "step-log",
+      "kind": "tool_result",
+      "payload": {
+        "tool": "search_logs",
+        "source_type": "LOG",
+        "evidence_ids": ["ev-log-1"]
+      },
+      "ts": "2026-11-12T10:00:06Z"
+    },
+    {
+      "run_id": "run-mwi-q3-001",
+      "step": "step-email",
+      "kind": "tool_call",
+      "payload": {
+        "tool": "search_comms",
+        "source_type": "EMAIL",
+        "query": "Q3 CDN penalty credit memo"
+      },
+      "ts": "2026-11-12T10:00:07Z"
+    },
+    {
+      "run_id": "run-mwi-q3-001",
+      "step": "step-email",
+      "kind": "tool_result",
+      "payload": {
+        "tool": "search_comms",
+        "source_type": "EMAIL",
+        "evidence_ids": ["ev-email-1"]
+      },
+      "ts": "2026-11-12T10:00:08Z"
+    },
+    {
+      "run_id": "run-mwi-q3-001",
+      "step": "step-slack",
+      "kind": "tool_call",
+      "payload": {
+        "tool": "search_comms",
+        "source_type": "SLACK",
+        "query": "failover egress billing #infra-ops"
+      },
+      "ts": "2026-11-12T10:00:09Z"
+    },
+    {
+      "run_id": "run-mwi-q3-001",
+      "step": "step-slack",
+      "kind": "tool_result",
+      "payload": {
+        "tool": "search_comms",
+        "source_type": "SLACK",
+        "evidence_ids": ["ev-slack-1"]
+      },
+      "ts": "2026-11-12T10:00:10Z"
+    }
+  ],
+  "report": {
+    "title": "Q3 Financial Loss Investigation: Media Wave Interactive",
+    "summary": "Media Wave Interactive recorded a ₹25 lakh Q3 variance driven primarily by unbudgeted multi-region CDN egress following an ACL misconfiguration, alongside an unresolved SLA credit dispute.",
+    "hypotheses": [
+      {
+        "id": "H1",
+        "statement": "Unplanned cloud egress charges after an ACL failover drove the majority of the ₹25 lakh Q3 overrun.",
+        "predictions": ["Egress billing rows and ACL audit logs align in mid-August."],
+        "verdict": "supported",
+        "confidence": 0.88,
+        "supporting": ["ev-sql-1", "ev-log-1", "ev-slack-1"],
+        "refuting": [],
+        "alternatives": ["Scheduled 4K catalog migration"]
+      },
+      {
+        "id": "H2",
+        "statement": "A Q3 marketing campaign rebate was booked twice, inflating reported losses.",
+        "predictions": ["Ledger entries show duplicate vendor rebate reversals."],
+        "verdict": "refuted",
+        "confidence": 0.79,
+        "supporting": [],
+        "refuting": ["ev-doc-1"],
+        "alternatives": []
+      },
+      {
+        "id": "H3",
+        "statement": "Upstream CDN SLA credits will offset ₹6 lakh of the loss.",
+        "predictions": ["Signed credit memo exists in finance email."],
+        "verdict": "inconclusive",
+        "confidence": 0.42,
+        "supporting": ["ev-email-1"],
+        "refuting": [],
+        "alternatives": ["Credit claim rejected under force-majeure clause"]
+      }
+    ],
+    "ranked_root_causes": [
+      "ACL rule #44 routed ap-south traffic through eu-west fallback for 19 hours",
+      "Delayed egress alerting threshold in #infra-ops"
+    ],
+    "recommendations": [
+      "Enforce automated egress spend circuit breakers on fallback routes",
+      "Escalate signed SLA credit memo before Q3 books close"
+    ],
+    "timeline": [
+      { "ts": "2026-08-14T02:11:00Z", "event": "ACL policy update triggered fallback routing" },
+      { "ts": "2026-08-14T21:05:00Z", "event": "Fallback route reverted after #infra-ops alert" }
+    ],
+    "contradictions": [
+      "The Q3 Finance Board Memo states total cloud variance was ₹18 lakh [DOC: Q3_Board_Review.pdf#p4], whereas the ledger records ₹25 lakh in combined egress and penalty lines [SQL: q3_ledger:MWI-882]."
+    ],
+    "gaps": [
+      "No signed SLA credit confirmation from the CDN vendor has been received to verify whether ₹6 lakh will be refunded."
+    ],
+    "evidence": [
+      {
+        "evidence_id": "ev-doc-1",
+        "source_type": "DOC",
+        "source_ref": "Q3_Board_Review.pdf",
+        "locator": "p4",
+        "citation": "[DOC: Q3_Board_Review.pdf#p4]",
+        "text": "Q3 Finance Board Review notes cloud infrastructure variance of ₹18 lakh and confirms marketing rebate entries were reconciled with zero duplicates.",
+        "timestamp": "2026-09-02T11:00:00Z",
+        "entities": ["Media Wave Interactive", "Finance"],
+        "score": 0.92,
+        "metadata": { "page": 4, "highlighted_sentence": "cloud infrastructure variance of ₹18 lakh" }
+      },
+      {
+        "evidence_id": "ev-sql-1",
+        "source_type": "SQL",
+        "source_ref": "q3_ledger",
+        "locator": "MWI-882",
+        "citation": "[SQL: q3_ledger:MWI-882]",
+        "text": "q3_ledger row MWI-882: unbudgeted CDN egress ₹21.4 lakh + carrier overage ₹3.6 lakh = ₹25.0 lakh total Q3 variance.",
+        "timestamp": "2026-08-31T23:59:00Z",
+        "entities": ["MWI"],
+        "score": 0.95,
+        "metadata": {
+          "row": {
+            "ledger_id": "MWI-882",
+            "quarter": "Q3",
+            "category": "cdn_egress_and_overage",
+            "amount_inr": 2500000,
+            "status": "booked"
+          }
+        }
+      },
+      {
+        "evidence_id": "ev-log-1",
+        "source_type": "LOG",
+        "source_ref": "cloud_acl_audit.json",
+        "locator": "14",
+        "citation": "[LOG: cloud_acl_audit.json:14]",
+        "text": "WARN acl_router: rule #44 redirected ap-south stream traffic to eu-west-fallback (egress_multiplier=3.8x).",
+        "timestamp": "2026-08-14T02:11:00Z",
+        "entities": ["ap-south", "eu-west-fallback"],
+        "score": 0.91,
+        "metadata": {
+          "line_number": 14,
+          "neighbors": [
+            "11 INFO acl_router: loading policy bundle v2026.08.14",
+            "12 INFO acl_router: primary origin ap-south healthy",
+            "13 WARN acl_router: rule #44 checksum mismatch, applying fallback",
+            "14 WARN acl_router: rule #44 redirected ap-south stream traffic to eu-west-fallback (egress_multiplier=3.8x).",
+            "15 INFO billing_meter: egress rate threshold exceeded on eu-west-fallback"
+          ]
+        }
+      },
+      {
+        "evidence_id": "ev-email-1",
+        "source_type": "EMAIL",
+        "source_ref": "msg-4410",
+        "locator": "msg-4410",
+        "citation": "[EMAIL: msg-4410]",
+        "text": "Finance Controller wrote to CDN Account Rep requesting a ₹6 lakh SLA credit; vendor replied the claim is under review.",
+        "timestamp": "2026-09-05T14:20:00Z",
+        "entities": ["Finance Controller", "CDN Account Rep"],
+        "score": 0.84,
+        "metadata": {
+          "from": "controller@mwi.example",
+          "to": "billing@cdn-partner.example",
+          "subject": "Re: August 14 Failover Egress & SLA Credit"
+        }
+      },
+      {
+        "evidence_id": "ev-slack-1",
+        "source_type": "SLACK",
+        "source_ref": "infra-ops-991",
+        "locator": "infra-ops-991",
+        "citation": "[SLACK: infra-ops-991]",
+        "text": "@priya.nair in #infra-ops: Confirmed rule #44 pushed 19h of 4K streams via eu-west-fallback before rollback at 21:05 UTC.",
+        "timestamp": "2026-08-14T21:08:00Z",
+        "entities": ["priya.nair", "#infra-ops"],
+        "score": 0.89,
+        "metadata": {
+          "channel": "#infra-ops",
+          "author": "priya.nair",
+          "neighbors": [
+            "21:02 @rohan: seeing 3.8x egress spike on eu-west",
+            "21:05 @priya.nair: reverted rule #44 in ap-south",
+            "21:08 @priya.nair: Confirmed rule #44 pushed 19h of 4K streams via eu-west-fallback before rollback at 21:05 UTC."
+          ]
+        }
+      }
+    ],
+    "report_markdown": "Media Wave Interactive recorded a ₹25.0 lakh Q3 variance [SQL: q3_ledger:MWI-882], triggered by an ACL fallback routing loop [LOG: cloud_acl_audit.json:14] confirmed in engineering Slack [SLACK: infra-ops-991]. Marketing rebate duplication was ruled out [DOC: Q3_Board_Review.pdf#p4], while a ₹6 lakh SLA credit request remains open [EMAIL: msg-4410]."
+  }
+}

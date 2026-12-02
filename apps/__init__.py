@@ -1,0 +1,1 @@
+"""RagQuest applications package."""

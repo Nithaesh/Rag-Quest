@@ -1,0 +1,24 @@
+Classify the user's investigation question into exactly one category and identify which evidence sources are relevant.
+
+Available categories:
+- "document": Questions about policies, contracts, PDFs, reports, memos, or written documents.
+- "communication": Questions about emails, Slack messages, chats, or team discussions.
+- "database": Questions about structured metrics, tables, counts, totals, invoices, or SQL queries.
+- "log": Questions about system events, audit logs, errors, access logs, or service behavior.
+- "entity": Questions asking to identify, disambiguate, or look up a specific person, vendor, or organization.
+- "timeline": Questions asking what happened over time, sequences of events, or chronologies for entities.
+- "multi_source": Questions that clearly require combining two or more of the above source types.
+- "general_or_unsupported": Greetings, small talk, general knowledge unrelated to the investigation dataset, or requests outside the available tools.
+
+Available source types for `relevant_sources`:
+"document", "email", "slack", "sql", "log", "entity", "timeline"
+
+Instructions:
+1. Choose the single best `category`.
+2. Populate `relevant_sources` with only the source types actually needed (empty list for "general_or_unsupported").
+3. Set `requires_multi_source` to true if more than one distinct source type is needed.
+4. Provide a concise 1-sentence `reasoning`.
+5. Extract any named people, vendors, organizations, or IDs into `entity_hints` (empty list if none).
+
+User question:
+{question}

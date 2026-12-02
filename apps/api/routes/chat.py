@@ -1,0 +1,121 @@
+"""Health, synchronous chat, and SSE streaming endpoints."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
+
+from apps.api.dependencies import (
+    ApiSettings,
+    get_api_settings,
+    get_evidence_cache,
+    get_qa_graph,
+    get_tool_registry,
+)
+from apps.api.schemas.chat import ChatRequest, ChatResponse, HealthResponse
+from apps.api.services.streaming import build_chat_response, stream_qa_events
+from core.agents.tool_errors import ToolError
+from core.agents.tool_registry import ToolRegistry
+from core.llm.exceptions import LLMConfigurationError, LLMError
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+
+@router.get("/health", response_model=HealthResponse, tags=["health"])
+async def health_check(
+    request: Request,
+    settings: ApiSettings = Depends(get_api_settings),  # noqa: B008
+    registry: ToolRegistry = Depends(get_tool_registry),  # noqa: B008
+) -> HealthResponse:
+    """Return backend health, active tool mode, and Q&A graph readiness."""
+    graph_ready = getattr(request.app.state, "qa_graph", None) is not None
+    return HealthResponse(
+        status="ok",
+        service="ragquest-api",
+        version=settings.api_version,
+        tool_mode=registry.mode,
+        graph_ready=graph_ready,
+    )
+
+
+@router.post("/api/chat", response_model=ChatResponse, tags=["chat"])
+async def chat(
+    payload: ChatRequest,
+    qa_graph: Any = Depends(get_qa_graph),  # noqa: B008
+    evidence_cache: dict[str, dict[str, Any]] = Depends(get_evidence_cache),  # noqa: B008
+) -> ChatResponse:
+    """Execute the Stage 3 LangGraph Q&A workflow and return the structured answer."""
+    conversation_id = payload.conversation_id or str(uuid4())
+    logger.info("Chat request received | conversation_id=%s", conversation_id)
+
+    try:
+        graph_state = await qa_graph.ainvoke({"question": payload.question})
+    except LLMConfigurationError as exc:
+        logger.error("LLM configuration error | conversation_id=%s", conversation_id)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"LLM configuration error: {exc}",
+        ) from exc
+    except (LLMError, ToolError) as exc:
+        logger.error(
+            "Upstream execution error | conversation_id=%s error_type=%s",
+            conversation_id,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to execute Q&A workflow.",
+        ) from exc
+    except Exception as exc:
+        logger.error(
+            "Unexpected error during chat | conversation_id=%s error_type=%s",
+            conversation_id,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Internal server error.",
+        ) from exc
+
+    response = build_chat_response(
+        conversation_id=conversation_id,
+        question=payload.question,
+        graph_state=graph_state,
+    )
+    for ev in response.evidence:
+        eid = str(ev.get("evidence_id", ""))
+        if eid:
+            evidence_cache[eid] = ev
+    return response
+
+
+@router.post("/api/chat/stream", tags=["chat"])
+async def chat_stream(
+    payload: ChatRequest,
+    request: Request,
+    qa_graph: Any = Depends(get_qa_graph),  # noqa: B008
+) -> StreamingResponse:
+    """Stream Stage 3 LangGraph Q&A progress and final response via Server-Sent Events."""
+    conversation_id = payload.conversation_id or str(uuid4())
+    logger.info("SSE chat stream started | conversation_id=%s", conversation_id)
+
+    return StreamingResponse(
+        stream_qa_events(
+            qa_graph=qa_graph,
+            question=payload.question,
+            conversation_id=conversation_id,
+            request=request,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

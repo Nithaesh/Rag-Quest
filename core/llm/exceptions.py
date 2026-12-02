@@ -33,8 +33,16 @@ class LLMRequestError(LLMError):
     """Raised on non-retryable client/request errors (e.g., invalid model or bad input)."""
 
 
+class LLMToolCallError(LLMRequestError):
+    """Raised when a provider fails to emit a required tool/function call."""
+
+
 class LLMRateLimitError(LLMError):
     """Raised when a provider enforces a rate limit or quota restriction."""
+
+
+class LLMQuotaExhaustedError(LLMRateLimitError):
+    """Raised when a provider's daily/hard quota is exhausted (skip retries, fallback)."""
 
 
 class LLMTransientError(LLMError):
@@ -66,6 +74,33 @@ def _extract_status_code(exc: BaseException) -> int | None:
     return None
 
 
+def _is_daily_quota_message(upper_msg: str) -> bool:
+    return any(
+        marker in upper_msg
+        for marker in (
+            "PERDAY",
+            "PER_DAY",
+            "REQUESTS_PER_DAY",
+            "GENERATEREQUESTSPERDAY",
+            "DAILY QUOTA",
+            "QUOTA EXCEEDED",
+            "LIMIT: 0",
+        )
+    )
+
+
+def _is_tool_call_failure_message(upper_msg: str) -> bool:
+    return any(
+        marker in upper_msg
+        for marker in (
+            "TOOL_USE_FAILED",
+            "TOOL CHOICE IS REQUIRED",
+            "DID NOT CALL A TOOL",
+            "TOOL CALL VALIDATION FAILED",
+        )
+    )
+
+
 def classify_provider_error(exc: BaseException) -> LLMError:
     """Map raw provider/SDK exceptions into a uniform, actionable LLMError.
 
@@ -75,44 +110,53 @@ def classify_provider_error(exc: BaseException) -> LLMError:
     if isinstance(exc, LLMError):
         return exc
 
+    message = str(exc)
+    upper_msg = message.upper()
+
+    if _is_tool_call_failure_message(upper_msg):
+        return LLMToolCallError(message)
+
     # Standardized LangChain Core model exceptions
     if isinstance(exc, (ModelAuthenticationError, ModelPermissionDeniedError)):
-        return LLMAuthenticationError(str(exc))
+        return LLMAuthenticationError(message)
     if isinstance(exc, ModelRateLimitError):
-        return LLMRateLimitError(str(exc))
+        if _is_daily_quota_message(upper_msg):
+            return LLMQuotaExhaustedError(message)
+        return LLMRateLimitError(message)
     if isinstance(exc, (ModelConnectionError, ModelTimeoutError)):
-        return LLMTransientError(str(exc))
+        return LLMTransientError(message)
     if isinstance(exc, (ModelInvalidRequestError, ModelNotFoundError)):
-        return LLMRequestError(str(exc))
+        return LLMRequestError(message)
     if isinstance(exc, ModelAPIError):
         status = _extract_status_code(exc)
         if status == 429:
-            return LLMRateLimitError(str(exc))
+            if _is_daily_quota_message(upper_msg):
+                return LLMQuotaExhaustedError(message)
+            return LLMRateLimitError(message)
         if status is not None and status >= 500:
-            return LLMTransientError(str(exc))
+            return LLMTransientError(message)
         if status in (401, 403):
-            return LLMAuthenticationError(str(exc))
+            return LLMAuthenticationError(message)
         if status in (400, 404, 422):
-            return LLMRequestError(str(exc))
+            return LLMRequestError(message)
 
     # Built-in / httpx transport errors
     if isinstance(
         exc,
         (TimeoutError, ConnectionError, httpx.TimeoutException, httpx.TransportError),
     ):
-        return LLMTransientError(str(exc))
+        return LLMTransientError(message)
 
-    # Inspect SDK-specific classes lazily to avoid tight coupling
     cls_name = type(exc).__name__
     module_name = type(exc).__module__
     status = _extract_status_code(exc)
-    message = str(exc)
-    upper_msg = message.upper()
 
     if cls_name in ("AuthenticationError", "PermissionDeniedError") or status in (401, 403):
         return LLMAuthenticationError(message)
 
     if cls_name == "RateLimitError" or status == 429 or "RESOURCE_EXHAUSTED" in upper_msg:
+        if _is_daily_quota_message(upper_msg):
+            return LLMQuotaExhaustedError(message)
         return LLMRateLimitError(message)
 
     if cls_name in ("BadRequestError", "NotFoundError", "UnprocessableEntityError") or status in (
@@ -129,13 +173,11 @@ def classify_provider_error(exc: BaseException) -> LLMError:
     ):
         return LLMTransientError(message)
 
-    # Ollama ResponseError: 404 (model missing) is non-retryable; 5xx is transient
     if module_name.startswith("ollama") and cls_name == "ResponseError":
         if status is not None and status >= 500:
             return LLMTransientError(message)
         return LLMRequestError(message)
 
-    # Check common auth strings if SDK wrapped status inconsistently
     if any(
         token in upper_msg
         for token in ("API_KEY_INVALID", "INVALID API KEY", "UNAUTHORIZED", "PERMISSION_DENIED")
@@ -146,16 +188,21 @@ def classify_provider_error(exc: BaseException) -> LLMError:
 
 
 def is_retryable_error(exc: BaseException) -> bool:
-    """Return True if the error is transient or a rate limit worth retrying."""
+    """Return True if the error is transient or a short-window rate limit worth retrying.
+
+    Daily/hard quota exhaustion (``LLMQuotaExhaustedError``) and tool-call
+    failures (``LLMToolCallError``) are NOT retried on the same provider.
+    """
     classified = classify_provider_error(exc)
+    if isinstance(classified, (LLMQuotaExhaustedError, LLMToolCallError)):
+        return False
     return isinstance(classified, (LLMTransientError, LLMRateLimitError))
 
 
 def should_fallback_on_error(exc: BaseException) -> bool:
-    """Return True if another provider should be attempted after this error.
-
-    Configuration, authentication, and bad-request errors are not masked by
-    silently switching providers.
-    """
+    """Return True if another provider should be attempted after this error."""
     classified = classify_provider_error(exc)
-    return isinstance(classified, (LLMTransientError, LLMRateLimitError))
+    return isinstance(
+        classified,
+        (LLMTransientError, LLMRateLimitError, LLMQuotaExhaustedError, LLMToolCallError),
+    )

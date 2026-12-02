@@ -1,0 +1,22 @@
+﻿chunking:
+  chunk_size_tokens: 500
+  chunk_overlap_tokens: 80
+  slack_context_window: 2
+
+embeddings:
+  model_name: "BAAI/bge-small-en-v1.5"
+  batch_size: 32
+
+storage:
+  qdrant_path: "data/store/qdrant"
+  qdrant_collection: "chunks"
+  fts_sqlite_path: "data/store/fts.sqlite"
+  manifest_path: "data/store/manifest.json"
+
+retrieval:
+  dense_top_k: 30
+  sparse_top_k: 30
+  rrf_k: 60
+  final_top_k: 8
+  rerank: false
+  reranker_model: "BAAI/bge-reranker-base"
