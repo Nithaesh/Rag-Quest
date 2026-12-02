@@ -1,0 +1,313 @@
+"""Hybrid retrieval pipeline and team contract tools (search_documents, search_comms)."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from core.ingest.config import RetrievalSettings, load_retrieval_settings
+from core.ingest.embed import Embedder
+from core.ingest.manifest import ManifestStore
+from core.retrieval.bm25 import BM25Retriever
+from core.retrieval.dense import DenseRetriever
+from core.retrieval.fusion import reciprocal_rank_fusion
+from core.retrieval.models import (
+    COMMS_SOURCE_TYPES,
+    DOC_SOURCE_TYPES,
+    RetrievalError,
+    RetrievedChunk,
+)
+from core.retrieval.query_transform import rewrite_query
+from core.retrieval.rerank import Reranker, apply_reranker
+
+logger = logging.getLogger(__name__)
+
+_DOC_LIKE_TYPES: frozenset[str] = frozenset({"DOC", "PDF", "DOCX", "MARKDOWN", "TEXT", "MD", "TXT"})
+
+try:
+    from packages.contracts import Evidence, ToolResult, cite  # type: ignore[import-not-found]
+except ImportError:
+    try:
+        from core.contracts import Evidence, ToolResult, cite  # type: ignore[import-not-found]
+    except ImportError:
+
+        def cite(source_type: str, source_ref: str, locator: str = "") -> str:
+            """Format a canonical RagQuest citation string for the given source."""
+            st = (source_type or "").strip().upper()
+            ref = (source_ref or "").strip()
+            loc = (locator or "").strip()
+
+            if st in _DOC_LIKE_TYPES:
+                return f"[DOC: {ref}#{loc}]" if loc else f"[DOC: {ref}]"
+            if st in {"SQL", "LOG"}:
+                return f"[{st}: {ref}:{loc}]" if loc else f"[{st}: {ref}]"
+            if st in {"EMAIL", "SLACK"}:
+                return f"[{st}: {ref}]"
+            return f"[{st}: {ref}#{loc}]" if loc else f"[{st}: {ref}]"
+
+        class Evidence(BaseModel):
+            """Canonical CTO Evidence contract model."""
+
+            evidence_id: str
+            source_type: str
+            source_ref: str
+            locator: str = ""
+            citation: str = ""
+            text: str
+            timestamp: str | None = None
+            entities: list[str] = Field(default_factory=list)
+            score: float = 0.0
+            metadata: dict[str, Any] = Field(default_factory=dict)
+
+        class ToolResult(BaseModel):
+            """Canonical CTO ToolResult contract model."""
+
+            tool: str
+            ok: bool
+            evidence: list[Evidence] = Field(default_factory=list)
+            data: Any = None
+            sql: str | None = None
+            error: str | None = None
+
+
+def _canonical_evidence_source_type(raw_source_type: str) -> str:
+    upper = (raw_source_type or "").strip().upper()
+    if upper in _DOC_LIKE_TYPES:
+        return "DOC"
+    return upper
+
+
+def _manifest_kind_to_source_type(source_kind: str) -> str:
+    lowered = (source_kind or "").strip().lower()
+    if lowered == "email":
+        return "EMAIL"
+    if lowered == "slack":
+        return "SLACK"
+    if lowered in {"pdf", "docx", "markdown", "text", "doc"}:
+        return "DOC"
+    return lowered.upper() or "UNKNOWN"
+
+
+def _chunk_to_evidence(chunk: RetrievedChunk, *, canonical_source_type: str) -> Evidence:
+    raw_entities = chunk.metadata.get("entities")
+    entities = (
+        [str(item) for item in raw_entities if item is not None]
+        if isinstance(raw_entities, list)
+        else []
+    )
+    meta = dict(chunk.metadata)
+    meta.setdefault("chunk_id", chunk.chunk_id)
+    if chunk.source_id:
+        meta.setdefault("source_id", chunk.source_id)
+    if chunk.source_type and chunk.source_type != canonical_source_type:
+        meta.setdefault("source_format", chunk.source_type)
+    if chunk.dense_rank is not None:
+        meta["dense_rank"] = chunk.dense_rank
+    if chunk.sparse_rank is not None:
+        meta["sparse_rank"] = chunk.sparse_rank
+    if chunk.rrf_score is not None:
+        meta["rrf_score"] = chunk.rrf_score
+    if chunk.rerank_score is not None:
+        meta["rerank_score"] = chunk.rerank_score
+
+    return Evidence(
+        evidence_id=chunk.chunk_id,
+        source_type=canonical_source_type,
+        source_ref=chunk.source_ref,
+        locator=chunk.locator,
+        citation=cite(canonical_source_type, chunk.source_ref, chunk.locator),
+        text=chunk.text,
+        timestamp=chunk.timestamp,
+        entities=entities,
+        score=float(chunk.score),
+        metadata=meta,
+    )
+
+
+class HybridRetriever:
+    """End-to-end hybrid retriever: query rewrite -> dense + BM25 -> RRF -> rerank."""
+
+    def __init__(
+        self,
+        *,
+        settings: RetrievalSettings | None = None,
+        embedder: Embedder | None = None,
+        reranker: Reranker | None = None,
+        llm: Any | None = None,
+        enable_query_rewrite: bool = True,
+    ) -> None:
+        self.settings = settings or load_retrieval_settings()
+        self.embedder = embedder
+        self.reranker = reranker
+        self.llm = llm
+        self.enable_query_rewrite = enable_query_rewrite
+
+        self.dense = DenseRetriever(settings=self.settings, embedder=self.embedder)
+        self.sparse = BM25Retriever(settings=self.settings)
+
+    def retrieve(
+        self,
+        query: str,
+        *,
+        k: int | None = None,
+        filters: dict[str, Any] | None = None,
+        allowed_source_types: Sequence[str] | None = None,
+    ) -> tuple[list[RetrievedChunk], list[str], int]:
+        """Execute hybrid retrieval and return (final_chunks, query_variants, candidate_count)."""
+        if not isinstance(query, str) or not query.strip():
+            raise RetrievalError("Query must be a non-empty string.")
+
+        final_k = self.settings.final_top_k if k is None else k
+        if final_k < 1:
+            raise RetrievalError("k must be >= 1.")
+
+        if self.enable_query_rewrite:
+            variants = rewrite_query(query, llm=self.llm)
+        else:
+            variants = [query.strip()]
+        if not variants:
+            variants = [query.strip()]
+
+        ranked_lists: list[list[RetrievedChunk]] = []
+        weights: list[float] = []
+        for idx, variant in enumerate(variants):
+            weight = 1.0 if idx == 0 else 0.8
+            dense_hits = self.dense.search(
+                variant,
+                top_k=self.settings.dense_top_k,
+                filters=filters,
+                allowed_source_types=allowed_source_types,
+            )
+            sparse_hits = self.sparse.search(
+                variant,
+                top_k=self.settings.sparse_top_k,
+                filters=filters,
+                allowed_source_types=allowed_source_types,
+            )
+            if dense_hits:
+                ranked_lists.append(dense_hits)
+                weights.append(weight)
+            if sparse_hits:
+                ranked_lists.append(sparse_hits)
+                weights.append(weight)
+
+        if not ranked_lists:
+            return [], variants, 0
+
+        candidate_limit = max(final_k, self.settings.dense_top_k, self.settings.sparse_top_k)
+        fused = reciprocal_rank_fusion(
+            ranked_lists,
+            rrf_k=self.settings.rrf_k,
+            top_k=candidate_limit if self.settings.rerank else final_k,
+            weights=weights,
+        )
+        final_hits = apply_reranker(
+            variants[0],
+            fused,
+            settings=self.settings,
+            reranker=self.reranker,
+            top_k=final_k,
+        )
+        return final_hits, variants, len(fused)
+
+
+def _run_scoped_tool(
+    tool_name: str,
+    query: str,
+    *,
+    k: int,
+    filters: dict[str, Any] | None,
+    allowed_source_types: Sequence[str],
+    force_doc_source_type: bool = False,
+) -> ToolResult:
+    try:
+        retriever = HybridRetriever()
+        hits, variants, candidate_count = retriever.retrieve(
+            query,
+            k=k,
+            filters=filters,
+            allowed_source_types=allowed_source_types,
+        )
+        evidence_list = []
+        for hit in hits:
+            ev_type = (
+                "DOC" if force_doc_source_type else _canonical_evidence_source_type(hit.source_type)
+            )
+            evidence_list.append(_chunk_to_evidence(hit, canonical_source_type=ev_type))
+        return ToolResult(
+            tool=tool_name,
+            ok=True,
+            evidence=evidence_list,
+            data={
+                "query": query,
+                "queries_executed": variants,
+                "total_candidates": candidate_count,
+                "returned": len(evidence_list),
+            },
+        )
+    except Exception as exc:
+        logger.exception("Tool '%s' failed cleanly: %s", tool_name, exc)
+        return ToolResult(tool=tool_name, ok=False, evidence=[], error=str(exc))
+
+
+def search_documents(
+    query: str,
+    k: int = 8,
+    filters: dict[str, Any] | None = None,
+) -> ToolResult:
+    """Search unstructured documents (PDF, DOCX, Markdown, text) via hybrid retrieval."""
+    return _run_scoped_tool(
+        "search_documents",
+        query,
+        k=k,
+        filters=filters,
+        allowed_source_types=DOC_SOURCE_TYPES,
+        force_doc_source_type=True,
+    )
+
+
+def search_comms(
+    query: str,
+    k: int = 8,
+    filters: dict[str, Any] | None = None,
+) -> ToolResult:
+    """Search communications (EMAIL and SLACK) via hybrid retrieval."""
+    return _run_scoped_tool(
+        "search_comms",
+        query,
+        k=k,
+        filters=filters,
+        allowed_source_types=COMMS_SOURCE_TYPES,
+        force_doc_source_type=False,
+    )
+
+
+def get_source_catalog() -> list[dict[str, Any]]:
+    """Return ingested source catalog entries from ManifestStore without raising."""
+    try:
+        settings = load_retrieval_settings()
+        manifest_path = settings.resolve_path(settings.manifest_path)
+        if not manifest_path.exists():
+            return []
+        store = ManifestStore(manifest_path=manifest_path, settings=settings)
+        entries = store.list_entries()
+        return [
+            {
+                "source_id": entry.source_id,
+                "relative_path": entry.relative_path,
+                "source_kind": entry.source_kind,
+                "source_type": _manifest_kind_to_source_type(entry.source_kind),
+                "size_bytes": entry.size_bytes,
+                "chunk_count": entry.chunk_count,
+                "ingested_at": entry.ingested_at,
+                "sha256": entry.sha256,
+                "metadata": dict(entry.metadata),
+            }
+            for entry in entries
+        ]
+    except Exception as exc:
+        logger.warning("get_source_catalog() failed cleanly: %s", exc)
+        return []
