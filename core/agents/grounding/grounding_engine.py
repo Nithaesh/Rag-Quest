@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any
 
-from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import BaseModel, Field, ValidationError
 
@@ -25,6 +23,7 @@ from core.agents.grounding.models import (
 from core.agents.tool_models import Evidence
 from core.llm.exceptions import LLMError
 from core.llm.factory import get_llm
+from core.llm.structured import invoke_structured_with_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -54,17 +53,6 @@ class _ClaimAssessmentOutput(BaseModel):
     grounding_status: GroundingStatus
     matched_evidence_ids: list[str] = Field(default_factory=list)
     explanation: str = Field(..., min_length=1)
-
-
-def _extract_json_object(raw_text: str) -> str:
-    cleaned = raw_text.strip()
-    fence_match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL)
-    if fence_match:
-        return fence_match.group(1)
-    brace_match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
-    if brace_match:
-        return brace_match.group(0)
-    return cleaned
 
 
 def _format_candidates(candidates: list[Evidence]) -> str:
@@ -115,38 +103,9 @@ class GroundingEngine:
             candidates_block=_format_candidates(candidates),
         )
 
-        assessment: _ClaimAssessmentOutput | None = None
-        structured_error: Exception | None = None
-
-        try:
-            structured = model.with_structured_output(_ClaimAssessmentOutput)
-            parsed = await structured.ainvoke(prompt)
-            if isinstance(parsed, _ClaimAssessmentOutput):
-                assessment = parsed
-            elif isinstance(parsed, dict):
-                assessment = _ClaimAssessmentOutput.model_validate(parsed)
-        except LLMError as exc:
-            if "NotImplementedError" not in str(exc):
-                raise
-            structured_error = exc
-        except (NotImplementedError, OutputParserException, ValidationError, ValueError) as exc:
-            structured_error = exc
-
-        if assessment is None:
-            logger.debug(
-                "Structured assessment unavailable (%s); falling back to JSON parsing.",
-                structured_error,
-            )
-            fallback_prompt = (
-                f"{prompt}\n\n"
-                'Respond ONLY with valid JSON: {"grounding_status": "SUPPORTED | '
-                'PARTIALLY_SUPPORTED | UNSUPPORTED | CONFLICTING", '
-                '"matched_evidence_ids": ["..."], "explanation": "..."}'
-            )
-            raw_msg = await model.ainvoke(fallback_prompt)
-            assessment = _ClaimAssessmentOutput.model_validate_json(
-                _extract_json_object(raw_msg.text)
-            )
+        assessment = await invoke_structured_with_fallback(
+            model, _ClaimAssessmentOutput, prompt
+        )
 
         by_id = {ev.evidence_id: ev for ev in candidates}
         valid_ids = [eid for eid in assessment.matched_evidence_ids if eid in by_id]

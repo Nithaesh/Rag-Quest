@@ -7,25 +7,31 @@ from core.llm.exceptions import (
     LLMConfigurationError,
     LLMError,
     LLMProviderExhaustedError,
+    LLMQuotaExhaustedError,
     LLMRateLimitError,
     LLMRequestError,
+    LLMToolCallError,
     LLMTransientError,
 )
 from core.llm.factory import ResilientChatModel, get_llm
+from core.llm.structured import invoke_structured_with_fallback
 
 __all__ = [
     "LLMAuthenticationError",
     "LLMConfigurationError",
     "LLMError",
     "LLMProviderExhaustedError",
+    "LLMQuotaExhaustedError",
     "LLMRateLimitError",
     "LLMRequestError",
     "LLMResponseCache",
     "LLMSettings",
+    "LLMToolCallError",
     "LLMTransientError",
     "ProviderName",
     "ResilientChatModel",
     "TaskType",
     "get_llm",
+    "invoke_structured_with_fallback",
     "load_llm_settings",
 ]

@@ -2,30 +2,14 @@
 
 from __future__ import annotations
 
-import logging
-import re
 from typing import TypeVar
 
-from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models.chat_models import BaseChatModel
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
-from core.llm.exceptions import LLMError
-
-logger = logging.getLogger(__name__)
+from core.llm.structured import invoke_structured_with_fallback
 
 TModel = TypeVar("TModel", bound=BaseModel)
-
-
-def _extract_json_object(raw_text: str) -> str:
-    cleaned = raw_text.strip()
-    fence_match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL)
-    if fence_match:
-        return fence_match.group(1)
-    brace_match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
-    if brace_match:
-        return brace_match.group(0)
-    return cleaned
 
 
 async def invoke_structured(
@@ -34,33 +18,7 @@ async def invoke_structured(
     prompt: str,
 ) -> TModel:
     """Invoke ``llm`` with structured output and automatic JSON-parsing fallback."""
-    structured_error: Exception | None = None
-    try:
-        structured = llm.with_structured_output(schema_cls)
-        parsed = await structured.ainvoke(prompt)
-        if isinstance(parsed, schema_cls):
-            return parsed
-        if isinstance(parsed, dict):
-            return schema_cls.model_validate(parsed)
-    except LLMError as exc:
-        if "NotImplementedError" not in str(exc):
-            raise
-        structured_error = exc
-    except (NotImplementedError, OutputParserException, ValidationError, ValueError) as exc:
-        structured_error = exc
-
-    logger.debug(
-        "Structured output fallback for %s (%s)",
-        schema_cls.__name__,
-        structured_error,
-    )
-    schema_hint = schema_cls.model_json_schema()
-    fallback_prompt = (
-        f"{prompt}\n\n"
-        f"Respond ONLY with valid JSON matching this schema:\n{schema_hint}"
-    )
-    raw_msg = await llm.ainvoke(fallback_prompt)
-    return schema_cls.model_validate_json(_extract_json_object(raw_msg.text))
+    return await invoke_structured_with_fallback(llm, schema_cls, prompt)
 
 
 UNDERSTAND_PROMPT = """Analyze the enterprise investigation question below.

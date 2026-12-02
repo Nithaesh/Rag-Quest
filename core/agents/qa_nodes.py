@@ -8,7 +8,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import ValidationError
 
@@ -19,6 +18,7 @@ from core.agents.tool_errors import ToolError
 from core.agents.tool_registry import ToolRegistry
 from core.llm.exceptions import LLMError
 from core.llm.factory import get_llm
+from core.llm.structured import invoke_structured_with_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -29,23 +29,6 @@ _CITATION_PATTERN = re.compile(r"\[([^\[\]\n]+)\](?!\()|【([^【】\n]+)】")
 
 def _load_prompt(filename: str) -> str:
     return (_PROMPTS_DIR / filename).read_text(encoding="utf-8")
-
-
-def _extract_json_object(raw_text: str) -> str:
-    """Extract a JSON object from raw model output, stripping Markdown fences if present."""
-    cleaned = raw_text.strip()
-    fence_match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL)
-    if fence_match:
-        return fence_match.group(1)
-    brace_match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
-    if brace_match:
-        return brace_match.group(0)
-    return cleaned
-
-
-def _parse_classification_text(raw_text: str) -> QuestionClassification:
-    json_str = _extract_json_object(raw_text)
-    return QuestionClassification.model_validate_json(json_str)
 
 
 def _format_evidence_block(evidence: list[dict[str, Any]]) -> str:
@@ -122,50 +105,17 @@ class QANodeSuite:
 
         prompt = _load_prompt("classification.txt").format(question=question)
         llm = self._get_fast_llm()
-        classification: QuestionClassification | None = None
-        structured_error: Exception | None = None
-
         try:
-            structured_llm = llm.with_structured_output(QuestionClassification)
-            parsed = await structured_llm.ainvoke(prompt)
-            if isinstance(parsed, QuestionClassification):
-                classification = parsed
-            elif isinstance(parsed, dict):
-                classification = QuestionClassification.model_validate(parsed)
-        except LLMError as exc:
-            # If provider failed only because structured output / bind_tools isn't supported,
-            # fall back to JSON text parsing; otherwise fail cleanly without hiding LLM errors.
-            if "NotImplementedError" not in str(exc):
-                logger.error("Question classification LLM call failed: %s", exc)
-                return {
-                    "query_type": "general_or_unsupported",
-                    "status": "failed",
-                    "errors": [*(state.get("errors") or []), f"classification: {exc}"],
-                }
-            structured_error = exc
-        except (NotImplementedError, OutputParserException, ValidationError, ValueError) as exc:
-            structured_error = exc
-
-        if classification is None:
-            logger.debug(
-                "Structured output unavailable (%s); falling back to JSON parsing.",
-                structured_error,
+            classification = await invoke_structured_with_fallback(
+                llm, QuestionClassification, prompt
             )
-            fallback_prompt = (
-                f"{prompt}\n\n"
-                "Respond ONLY with valid JSON matching keys: "
-                "category, relevant_sources, reasoning, requires_multi_source, entity_hints."
-            )
-            try:
-                raw_msg = await llm.ainvoke(fallback_prompt)
-                classification = _parse_classification_text(raw_msg.text)
-            except (LLMError, ValidationError, ValueError) as exc:
-                logger.error("Classification fallback failed: %s", exc)
-                return {
-                    "query_type": "general_or_unsupported",
-                    "status": "failed",
-                    "errors": [*(state.get("errors") or []), f"classification: {exc}"],
-                }
+        except (LLMError, ValidationError, ValueError) as exc:
+            logger.error("Question classification failed: %s", exc)
+            return {
+                "query_type": "general_or_unsupported",
+                "status": "failed",
+                "errors": [*(state.get("errors") or []), f"classification: {exc}"],
+            }
 
         logger.info(
             "Question classified | category=%s multi_source=%s sources=%s",

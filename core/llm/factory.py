@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -34,6 +35,7 @@ from core.llm.config import LLMSettings, ProviderName, TaskType, load_llm_settin
 from core.llm.exceptions import (
     LLMConfigurationError,
     LLMProviderExhaustedError,
+    LLMQuotaExhaustedError,
     classify_provider_error,
     is_retryable_error,
     should_fallback_on_error,
@@ -122,6 +124,8 @@ class ResilientChatModel(BaseChatModel):
     retry_max_wait: float = 8.0
     response_cache: LLMResponseCache | None = None
     bound_tools_args: dict[str, Any] | None = None
+    quota_cooldown_seconds: float = 120.0
+    _cooldown_until: dict[str, float] = {}
 
     @property
     def _llm_type(self) -> str:
@@ -299,6 +303,10 @@ class ResilientChatModel(BaseChatModel):
             if isinstance(msg, AIMessage):
                 self.response_cache.set(cache_key, msg)
 
+    def _is_provider_cooled_down(self, provider: str) -> bool:
+        until = self._cooldown_until.get(provider, 0.0)
+        return time.monotonic() < until
+
     def _handle_candidate_failure(
         self,
         idx: int,
@@ -308,6 +316,10 @@ class ResilientChatModel(BaseChatModel):
     ) -> None:
         classified = classify_provider_error(exc)
         errors.append((candidate.provider, classified))
+        if isinstance(classified, LLMQuotaExhaustedError) and self.quota_cooldown_seconds > 0:
+            self._cooldown_until[candidate.provider] = (
+                time.monotonic() + self.quota_cooldown_seconds
+            )
         if not should_fallback_on_error(classified):
             logger.error(
                 "Non-fallback error on provider '%s' (model '%s'): %s",
@@ -343,6 +355,13 @@ class ResilientChatModel(BaseChatModel):
         errors: list[tuple[str, Exception]] = []
 
         for idx, candidate in enumerate(self.candidates):
+            if self._is_provider_cooled_down(candidate.provider) and idx < len(self.candidates) - 1:
+                logger.info(
+                    "Skipping provider '%s' (daily quota cooldown active); trying fallback.",
+                    candidate.provider,
+                )
+                continue
+
             cacheable, cache_key, cached = self._get_cached_result(
                 candidate, messages, stop, kwargs
             )
@@ -378,6 +397,13 @@ class ResilientChatModel(BaseChatModel):
         errors: list[tuple[str, Exception]] = []
 
         for idx, candidate in enumerate(self.candidates):
+            if self._is_provider_cooled_down(candidate.provider) and idx < len(self.candidates) - 1:
+                logger.info(
+                    "Skipping provider '%s' (daily quota cooldown active); trying fallback.",
+                    candidate.provider,
+                )
+                continue
+
             cacheable, cache_key, cached = self._get_cached_result(
                 candidate, messages, stop, kwargs
             )

@@ -2,18 +2,11 @@
 
 from __future__ import annotations
 
-import logging
-import re
-
-from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models.chat_models import BaseChatModel
-from pydantic import ValidationError
 
 from core.agents.grounding.models import ClaimExtractionResult, ExtractedClaim
-from core.llm.exceptions import LLMError
 from core.llm.factory import get_llm
-
-logger = logging.getLogger(__name__)
+from core.llm.structured import invoke_structured_with_fallback
 
 _EXTRACTION_PROMPT = """Extract atomic factual claims from the answer below.
 
@@ -30,17 +23,6 @@ RULES:
 Answer:
 {answer}
 """
-
-
-def _extract_json_object(raw_text: str) -> str:
-    cleaned = raw_text.strip()
-    fence_match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL)
-    if fence_match:
-        return fence_match.group(1)
-    brace_match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
-    if brace_match:
-        return brace_match.group(0)
-    return cleaned
 
 
 def _normalize_claim_ids(claims: list[ExtractedClaim]) -> list[ExtractedClaim]:
@@ -70,36 +52,5 @@ async def extract_claims(
 
     model = llm or get_llm(task="reasoning")
     prompt = _EXTRACTION_PROMPT.format(answer=cleaned)
-
-    result: ClaimExtractionResult | None = None
-    structured_error: Exception | None = None
-
-    try:
-        structured = model.with_structured_output(ClaimExtractionResult)
-        parsed = await structured.ainvoke(prompt)
-        if isinstance(parsed, ClaimExtractionResult):
-            result = parsed
-        elif isinstance(parsed, dict):
-            result = ClaimExtractionResult.model_validate(parsed)
-    except LLMError as exc:
-        if "NotImplementedError" not in str(exc):
-            raise
-        structured_error = exc
-    except (NotImplementedError, OutputParserException, ValidationError, ValueError) as exc:
-        structured_error = exc
-
-    if result is None:
-        logger.debug(
-            "Structured claim extraction unavailable (%s); falling back to JSON parsing.",
-            structured_error,
-        )
-        fallback_prompt = (
-            f"{prompt}\n\n"
-            'Respond ONLY with valid JSON: {"claims": [{"claim_id": "claim-001", '
-            '"claim_text": "...", "claim_type": "FACTUAL", "source_citations_in_text": []}]}'
-        )
-        raw_msg = await model.ainvoke(fallback_prompt)
-        json_str = _extract_json_object(raw_msg.text)
-        result = ClaimExtractionResult.model_validate_json(json_str)
-
+    result = await invoke_structured_with_fallback(model, ClaimExtractionResult, prompt)
     return _normalize_claim_ids(result.claims)
