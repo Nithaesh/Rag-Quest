@@ -19,12 +19,12 @@ DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "llm.yaml
 
 _DEFAULT_MODELS: dict[ProviderName, dict[TaskType, str]] = {
     "gemini": {
-        "fast": "gemini-2.5-flash",
-        "reasoning": "gemini-2.5-pro",
+        "fast": "gemini-3.5-flash-lite",
+        "reasoning": "gemini-4-hydrogen",
     },
     "groq": {
-        "fast": "llama-3.1-8b-instant",
-        "reasoning": "llama-3.3-70b-versatile",
+        "fast": "openai/gpt-oss-20b",
+        "reasoning": "openai/gpt-oss-120b",
     },
     "ollama": {
         "fast": "llama3.2",

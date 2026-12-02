@@ -51,8 +51,8 @@ Defaults are defined in `config/llm.yaml`, and any variable in `.env` (or the sh
 | `LLM_FALLBACK_PROVIDER` | Fallback provider (leave blank to disable fallback) | `groq` |
 | `LLM_FAST_MODEL` | Optional override for primary provider's `fast` model | empty |
 | `LLM_REASONING_MODEL` | Optional override for primary provider's `reasoning` model | empty |
-| `LLM_GEMINI_FAST_MODEL` / `LLM_GEMINI_REASONING_MODEL` | Gemini models per task | `gemini-2.5-flash` / `gemini-2.5-pro` |
-| `LLM_GROQ_FAST_MODEL` / `LLM_GROQ_REASONING_MODEL` | Groq models per task | `llama-3.1-8b-instant` / `llama-3.3-70b-versatile` |
+| `LLM_GEMINI_FAST_MODEL` / `LLM_GEMINI_REASONING_MODEL` | Gemini models per task | `gemini-3.5-flash-lite` / `gemini-4-hydrogen` |
+| `LLM_GROQ_FAST_MODEL` / `LLM_GROQ_REASONING_MODEL` | Groq models per task | `openai/gpt-oss-20b` / `openai/gpt-oss-120b` |
 | `LLM_OLLAMA_FAST_MODEL` / `LLM_OLLAMA_REASONING_MODEL` | Ollama models per task | `llama3.2` / `qwen2.5:14b` |
 | `LLM_TEMPERATURE` | Default sampling temperature | `0.0` |
 | `LLM_TIMEOUT_SECONDS` | Per-request timeout in seconds | `60` |

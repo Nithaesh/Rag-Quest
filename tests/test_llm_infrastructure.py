@@ -72,12 +72,12 @@ def test_factory_constructs_configured_models(
     try:
         assert isinstance(fast, BaseChatModel)
         assert fast.provider_chain == [
-            ("gemini", "gemini-2.5-flash"),
-            ("groq", "llama-3.1-8b-instant"),
+            ("gemini", "gemini-3.5-flash-lite"),
+            ("groq", "openai/gpt-oss-20b"),
         ]
         assert reasoning.provider_chain == [
-            ("gemini", "gemini-2.5-pro"),
-            ("groq", "llama-3.3-70b-versatile"),
+            ("gemini", "gemini-4-hydrogen"),
+            ("groq", "openai/gpt-oss-120b"),
         ]
     finally:
         fast.close()

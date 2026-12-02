@@ -63,7 +63,7 @@ def main() -> int:
         print(
             f"\n[LIVE CALL 1] provider={first.response_metadata.get('ragquest_provider')}, "
             f"cached={first.response_metadata.get('ragquest_cached')}, "
-            f"content={first.content!r}"
+            f"text={first.text!r}"
         )
 
         if settings.llm_cache_enabled:
@@ -71,7 +71,7 @@ def main() -> int:
             print(
                 f"[LIVE CALL 2] provider={second.response_metadata.get('ragquest_provider')}, "
                 f"cached={second.response_metadata.get('ragquest_cached')}, "
-                f"content={second.content!r}"
+                f"text={second.text!r}"
             )
             if not second.response_metadata.get("ragquest_cached"):
                 logger.warning("Expected second identical invocation to hit cache.")
