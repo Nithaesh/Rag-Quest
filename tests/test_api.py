@@ -56,7 +56,7 @@ def _build_test_graph() -> Any:
     )
     reasoning_llm = _ScriptedChatModel(
         outputs=[
-            "Allocated $140,000 to Northstar Media [Q3_Marketing_Budget_Draft.pdf#page=2]."
+            "Allocated $140,000 to Northstar Media [DOC: Q3_Marketing_Budget_Draft.pdf#p2]."
         ]
     )
     return create_qa_graph(mode="mock", fast_llm=fast_llm, reasoning_llm=reasoning_llm)
@@ -109,7 +109,7 @@ def test_chat_endpoint_invokes_stage3_graph() -> None:
         body = resp.json()
         assert body["status"] == "completed"
         assert body["tools_executed"] == ["search_documents"]
-        assert body["citations"] == ["Q3_Marketing_Budget_Draft.pdf#page=2"]
+        assert body["citations"] == ["[DOC: Q3_Marketing_Budget_Draft.pdf#p2]"]
         assert len(body["evidence"]) >= 1
         assert body["conversation_id"]
 
@@ -141,7 +141,7 @@ def test_chat_stream_emits_compliant_sse_events() -> None:
 
         complete_payload = frames[-1][1]
         assert complete_payload["conversation_id"] == "conv-123"
-        assert complete_payload["citations"] == ["Q3_Marketing_Budget_Draft.pdf#page=2"]
+        assert complete_payload["citations"] == ["[DOC: Q3_Marketing_Budget_Draft.pdf#p2]"]
 
 
 def test_chat_handles_configuration_errors_safely() -> None:

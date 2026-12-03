@@ -35,10 +35,16 @@ include = ["core*", "apps*"]
 
 [tool.ruff]
 target-version = "py311"
-line-length = 100
+line-length = 120
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501", "UP012", "UP017", "UP035", "SIM102", "SIM105", "SIM108", "SIM117", "SIM118", "B905", "B017"]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/*" = ["E402", "F401", "I001"]
+"tests/*" = ["F401", "I001", "UP012"]
+"core/structured/*" = ["F401", "F841", "I001"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

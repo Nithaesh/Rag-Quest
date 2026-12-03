@@ -178,6 +178,10 @@ def _chunk_single_unit(
         return []
 
     total_pieces = len(pieces)
+    if source_type.upper() in {"DOC", "PDF", "DOCX", "MARKDOWN", "TEXT", "MD", "TXT"} and locator:
+        from core.agents.tool_models import sanitize_doc_locator
+
+        locator = sanitize_doc_locator(locator)
     results: list[Chunk] = []
     for chunk_idx, piece in enumerate(pieces):
         chunk_id = _make_chunk_id(
@@ -434,9 +438,14 @@ def chunk_slack_messages(
         end = min(len(stream), anchor_pos + window + 1)
         window_msgs = stream[start:end]
 
-        combined_text = "\n".join(_format_slack_line(m) for m in window_msgs if m.text.strip())
-        if not combined_text:
+        anchor_line = _format_slack_line(anchor)
+        if not anchor_line or not anchor.text.strip():
             continue
+        context_lines = [
+            _format_slack_line(m)
+            for m in window_msgs
+            if m.text.strip() and m.message_id != anchor.message_id
+        ]
 
         # Citation metadata strictly references ONLY the anchor message_id.
         anchor_meta: dict[str, Any] = {
@@ -452,13 +461,14 @@ def chunk_slack_messages(
             "timestamp": anchor.timestamp,
             "slack_context_window": window,
             "window_message_count": len(window_msgs),
+            "context": "\n".join(context_lines),
         }
         if eff_tid:
             anchor_meta["thread_id"] = eff_tid
 
         chunks.extend(
             _chunk_single_unit(
-                text=combined_text,
+                text=anchor_line,
                 source_type="SLACK",
                 source_id=anchor.source_id,
                 source_path=anchor.source_path,

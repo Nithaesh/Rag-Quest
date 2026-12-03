@@ -36,6 +36,8 @@ class ChatResponse(BaseModel):
     sources_used: list[str] = Field(default_factory=list)
     tools_executed: list[str] = Field(default_factory=list)
     status: str
+    tool_mode: str = "real"
+    data_ready: bool = True
     warnings: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
 

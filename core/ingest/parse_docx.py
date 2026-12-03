@@ -109,7 +109,7 @@ def _build_section_record(
     doc_title: str | None,
     doc_author: str | None,
 ) -> DocxSection:
-    locator = " > ".join(heading_path)
+    locator = " > ".join(heading_path) or heading or f"s{section_index}"
     raw_text = _normalize_text("\n\n".join(raw_blocks))
     combined_text = _normalize_text("\n\n".join(ordered_blocks))
 

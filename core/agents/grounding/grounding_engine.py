@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -117,8 +118,33 @@ class GroundingEngine:
             if cit not in valid_citations:
                 valid_citations.append(cit)
 
+        from core.agents.investigation.citations import sanitize_short_explanation
+
         status = assessment.grounding_status
-        explanation = assessment.explanation
+        explanation = sanitize_short_explanation(assessment.explanation) or "Verified against retrieved evidence."
+        if (
+            status == GroundingStatus.PARTIALLY_SUPPORTED
+            and valid_ids
+            and ("quarter" in claim.claim_text.lower() or re.search(r"\bq[1-4]\b", claim.claim_text, re.IGNORECASE))
+        ):
+            # Upgrade quarter/time-qualifier claims when matched evidence has a date/quarter in calendar.yaml
+            from core.structured.nl2sql import _apply_lag_iso, _load_calendar_config
+
+            cal_windows, cal_lags = _load_calendar_config()
+            max_lag = max(cal_lags.values(), default=0)
+            c_low = claim.claim_text.lower()
+            for tokens, start_iso, end_iso in cal_windows:
+                if any(re.search(rf"\b{t}\b", c_low) for t in tokens):
+                    lagged_end = _apply_lag_iso(end_iso, max_lag)
+                    for eid in valid_ids:
+                        ev_blob = f"{by_id[eid].timestamp or ''} {by_id[eid].content}"
+                        dates = re.findall(r"\b(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z)?)\b", ev_blob)
+                        if any(start_iso[:10] <= d[:10] <= lagged_end[:10] for d in dates) or any(
+                            t in ev_blob.lower() for t in tokens
+                        ):
+                            status = GroundingStatus.SUPPORTED
+                            break
+                    break
         if not valid_ids and status in (
             GroundingStatus.SUPPORTED,
             GroundingStatus.PARTIALLY_SUPPORTED,

@@ -68,9 +68,12 @@ def classify_source_type(path: Path, relative_path: str | None = None) -> Source
     )
 
     if ext in {".json", ".jsonl"}:
-        if dir_parts & _SLACK_DIR_HINTS:
+        name_low = path.name.lower()
+        if name_low in {"slack.json", "messages.json", "messages.jsonl"} or (
+            dir_parts & _SLACK_DIR_HINTS
+        ):
             return "slack"
-        if dir_parts & _EMAIL_DIR_HINTS:
+        if name_low in {"emails.json", "emails.jsonl"} or (dir_parts & _EMAIL_DIR_HINTS):
             return "email"
         return "json"
 

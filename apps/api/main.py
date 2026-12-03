@@ -14,6 +14,7 @@ from apps.api.dependencies import ApiSettings
 from apps.api.routes.chat import router as chat_router
 from apps.api.routes.investigate import router as investigate_router
 from core.agents.investigation.graph import build_investigation_graph
+from core.agents.preflight import check_readiness
 from core.agents.qa_graph import create_qa_graph
 from core.agents.tool_registry import create_integrated_registry
 
@@ -25,11 +26,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Initialize and tear down application-scoped registry and LangGraph instances."""
     settings = getattr(app.state, "settings", None) or ApiSettings()
     registry = create_integrated_registry()
+    readiness = check_readiness(tool_mode=registry.mode)
+    for comp_name, comp_status in readiness.components.items():
+        if not comp_status.ready:
+            logger.error(
+                "Preflight component not ready | component=%s path=%s detail=%s",
+                comp_name,
+                comp_status.path,
+                comp_status.detail,
+            )
+
     qa_graph = create_qa_graph(registry=registry)
     investigation_graph = build_investigation_graph(registry=registry)
 
     app.state.settings = settings
     app.state.registry = registry
+    app.state.readiness = readiness
     app.state.qa_graph = qa_graph
     app.state.investigation_graph = investigation_graph
     app.state.evidence_cache = {}

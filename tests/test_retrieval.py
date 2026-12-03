@@ -408,7 +408,7 @@ def test_parse_docx_tracks_heading_hierarchy_and_markdown_tables(tmp_path: Path)
     assert len(sections) == 4
     assert all(isinstance(sec, DocxSection) for sec in sections)
 
-    assert sections[0].locator == ""
+    assert sections[0].locator == "s1"
     assert sections[0].heading_path == []
     assert "Document preamble" in sections[0].text
 
@@ -472,7 +472,7 @@ def test_parse_markdown_splits_by_heading_and_ignores_code_fences(tmp_path: Path
 
     assert len(sections) == 3
     assert all(isinstance(sec, TextSection) for sec in sections)
-    assert sections[0].locator == ""
+    assert sections[0].locator == "s1"
     assert "Introductory note" in sections[0].text
 
     assert sections[1].locator == "Deployment"
@@ -512,7 +512,7 @@ def test_parse_text_file_produces_clean_sections(tmp_path: Path) -> None:
     assert "First section details." in sections[0].text
     assert sections[1].locator == "Action Items"
     assert "Follow up with finance." in sections[1].text
-    assert sections[2].locator == ""
+    assert sections[2].locator == "s3"
     assert "Appendix paragraph" in sections[2].text
 
 
@@ -871,18 +871,21 @@ def test_chunk_slack_uses_context_window_and_cites_only_anchor_id(tmp_path: Path
     assert c3.metadata["message_id"] == "c1-m3"
     assert "c1-m2" not in json.dumps(c3.metadata)
     assert "c1-m4" not in json.dumps(c3.metadata)
-    assert "Eng message 1" in c3.text
-    assert "Eng message 5" in c3.text
-    assert "Eng message 0" not in c3.text
-    assert "Random channel secret" not in c3.text
-    assert "Thread reply one" not in c3.text
+    assert "Eng message 3" in c3.text
+    assert "Eng message 1" not in c3.text
+    assert "Eng message 1" in c3.metadata["context"]
+    assert "Eng message 5" in c3.metadata["context"]
+    assert "Eng message 0" not in c3.metadata["context"]
+    assert "Random channel secret" not in c3.metadata["context"]
+    assert "Thread reply one" not in c3.metadata["context"]
 
     # Thread reply stays scoped to its thread (root + reply), not #random or unrelated channel msgs
     tr1 = by_anchor["c1-thread-r1"]
     assert tr1.source_ref == "c1-thread-r1"
-    assert "Thread root topic" in tr1.text
     assert "Thread reply one" in tr1.text
-    assert "Eng message 5" not in tr1.text
+    assert "Thread root topic" not in tr1.text
+    assert "Thread root topic" in tr1.metadata["context"]
+    assert "Eng message 5" not in tr1.metadata["context"]
 
     # #random message stays isolated
     rand = by_anchor["c2-other"]
@@ -1774,11 +1777,11 @@ def test_contract_tools_citations_catalog_smoke_and_non_raising_errors(
     assert doc_res.evidence[0].citation == "[DOC: docs/policy.pdf#p3]"
     assert doc_res.evidence[0].entities == ["EMP-001"]
 
-    # Memo with empty locator omits '#'
+    # Memo with no heading gets fallback section locator '#s1'
     memo_res = search_documents("quarterly planning", k=5, filters={"source_ref": "docs/memo.txt"})
     assert memo_res.ok is True
     assert len(memo_res.evidence) == 1
-    assert memo_res.evidence[0].citation == "[DOC: docs/memo.txt]"
+    assert memo_res.evidence[0].citation == "[DOC: docs/memo.txt#s1]"
 
     # 3. search_comms scoped to EMAIL + SLACK
     comms_res = search_comms("EMP-001", k=5)

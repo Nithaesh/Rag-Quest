@@ -112,7 +112,7 @@ def test_register_real_implementation_and_duplicate_protection() -> None:
                     source_type="document",
                     source_id="real_report.pdf",
                     content=f"Real result for {query}",
-                    citation="real_report.pdf#p1",
+                    citation="[DOC: real_report.pdf#p1]",
                 )
             ],
         )

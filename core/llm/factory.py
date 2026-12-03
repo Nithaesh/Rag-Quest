@@ -31,6 +31,7 @@ from tenacity import (
 
 from core.llm.audit import (
     LLMCallRecord,
+    get_current_audit_tracker,
     get_current_node_name,
     get_provider_cooldowns,
     record_llm_call,
@@ -44,6 +45,7 @@ from core.llm.exceptions import (
     LLMRateLimitError,
     LLMServiceUnavailableError,
     classify_provider_error,
+    extract_retry_after_seconds,
     is_retryable_error,
     should_fallback_on_error,
 )
@@ -92,6 +94,7 @@ def _build_ollama(model_name: str, settings: LLMSettings, temperature: float) ->
         temperature=temperature,
         validate_model_on_init=False,
         cache=False,
+        client_kwargs={"timeout": settings.llm_timeout_seconds},
     )
 
 
@@ -100,6 +103,15 @@ _PROVIDER_BUILDERS: dict[ProviderName, ProviderBuilder] = {
     "groq": _build_groq,
     "ollama": _build_ollama,
 }
+
+
+def _redact_secrets(text: str) -> str:
+    import re
+
+    redacted = re.sub(r"AIza[0-9A-Za-z_-]{16,}", "[REDACTED_GEMINI_KEY]", text)
+    redacted = re.sub(r"gsk_[0-9A-Za-z]{16,}", "[REDACTED_GROQ_KEY]", redacted)
+    redacted = re.sub(r"Bearer\s+[0-9A-Za-z._-]{12,}", "Bearer [REDACTED]", redacted)
+    return redacted[:300]
 
 
 def _log_retry_attempt(provider: str, model_name: str) -> Callable[[RetryCallState], None]:
@@ -172,18 +184,16 @@ class ResilientChatModel(BaseChatModel):
         )
 
     def _wait_strategy(self) -> Callable[[RetryCallState], float]:
-        import re
-
         exp_wait = wait_exponential_jitter(initial=self.retry_min_wait, max=self.retry_max_wait)
-        retry_after_re = re.compile(r"try again in\s+([0-9]+(?:\.[0-9]+)?)s", re.IGNORECASE)
 
         def _compute_wait(retry_state: RetryCallState) -> float:
             exc = retry_state.outcome.exception() if retry_state.outcome else None
             if exc is not None:
-                match = retry_after_re.search(str(exc))
-                if match:
-                    hinted = float(match.group(1)) + 0.5
-                    return max(self.retry_min_wait, min(hinted, 16.0))
+                hinted = extract_retry_after_seconds(exc)
+                if hinted is not None:
+                    # Respect provider guidance instead of hammering a short-window
+                    # rate limit. Daily quota errors are not retried at all.
+                    return max(self.retry_min_wait, min(hinted + 0.5, 60.0))
             return exp_wait(retry_state)
 
         return _compute_wait
@@ -350,10 +360,21 @@ class ResilientChatModel(BaseChatModel):
         return f"{candidate.provider}:{candidate.model_name}"
 
     def _is_provider_cooled_down(self, candidate: ProviderCandidate) -> bool:
+        key = self._cooldown_key(candidate)
         cooldowns = get_provider_cooldowns()
-        return cooldowns.is_cooled_down(self._cooldown_key(candidate)) or cooldowns.is_cooled_down(
-            candidate.provider
-        )
+        if cooldowns.is_cooled_down(key) or cooldowns.is_cooled_down(candidate.provider):
+            return True
+        tracker = get_current_audit_tracker()
+        return tracker is not None and tracker.is_provider_exhausted(key)
+
+    def _cooldown_reason(self, candidate: ProviderCandidate) -> str:
+        key = self._cooldown_key(candidate)
+        remaining = get_provider_cooldowns().remaining_cooldown(key)
+        if remaining <= 0:
+            remaining = get_provider_cooldowns().remaining_cooldown(candidate.provider)
+        if remaining > 0:
+            return f"Provider '{key}' is cooling down for {remaining:.1f}s."
+        return f"Provider '{key}' was exhausted earlier in this investigation."
 
     @staticmethod
     def _extract_token_usage(
@@ -397,6 +418,7 @@ class ResilientChatModel(BaseChatModel):
         cached: bool,
         success: bool,
         error_type: str | None = None,
+        error_detail: str | None = None,
     ) -> None:
         in_t, out_t, tot_t = self._extract_token_usage(messages, result)
         record_llm_call(
@@ -413,6 +435,7 @@ class ResilientChatModel(BaseChatModel):
                 local_ollama=candidate.provider == "ollama",
                 success=success,
                 error_type=error_type,
+                error_detail=_redact_secrets(error_detail) if error_detail else None,
             )
         )
 
@@ -423,30 +446,32 @@ class ResilientChatModel(BaseChatModel):
         exc: Exception,
         errors: list[tuple[str, Exception]],
     ) -> None:
-        import re
-
         classified = classify_provider_error(exc)
         errors.append((candidate.provider, classified))
         cooldowns = get_provider_cooldowns()
         key = self._cooldown_key(candidate)
+        retry_after = extract_retry_after_seconds(exc)
+        tracker = get_current_audit_tracker()
 
-        if isinstance(classified, LLMQuotaExhaustedError) and self.quota_cooldown_seconds > 0:
-            cooldowns.set_cooldown(key, self.quota_cooldown_seconds)
+        if isinstance(classified, LLMQuotaExhaustedError):
+            # Daily quota errors are hard exhaustion, not a transient 1-3s rate
+            # limit. Honour provider retry-after where present and remember the
+            # model as exhausted for the remainder of this investigation.
+            cooldown_seconds = max(self.quota_cooldown_seconds, retry_after or 0.0)
+            cooldowns.set_cooldown(key, cooldown_seconds)
+            if tracker is not None:
+                tracker.mark_provider_exhausted(key, str(classified))
         elif (
             isinstance(classified, LLMServiceUnavailableError)
             and self.service_unavailable_cooldown_seconds > 0
         ):
             cooldowns.set_cooldown(key, self.service_unavailable_cooldown_seconds)
-        elif (
-            isinstance(classified, LLMRateLimitError)
-            or "rate_limit_exceeded" in str(exc).lower()
-            or "try again in" in str(exc).lower()
-        ):
-            match = re.search(r"try again in\s+([0-9]+(?:\.[0-9]+)?)s", str(exc), re.IGNORECASE)
-            wait_s = float(match.group(1)) + 0.5 if match else 15.0
-            cooldowns.set_cooldown(key, min(max(wait_s, 5.0), 60.0))
+        elif isinstance(classified, LLMRateLimitError):
+            wait_s = retry_after if retry_after is not None else 15.0
+            cooldowns.set_cooldown(key, max(wait_s + 0.5, 5.0))
         elif candidate.provider == "ollama":
             cooldowns.set_cooldown(key, 60.0)
+
         if not should_fallback_on_error(classified):
             logger.error(
                 "Non-fallback error on provider '%s' (model '%s'): %s",
@@ -459,10 +484,11 @@ class ResilientChatModel(BaseChatModel):
         if idx < len(self.candidates) - 1:
             next_candidate = self.candidates[idx + 1]
             logger.warning(
-                "Provider '%s' (model '%s') failed with %s; falling back to '%s' (%s).",
+                "Provider '%s' (model '%s') failed with %s (%s); falling back to '%s' (%s).",
                 candidate.provider,
                 candidate.model_name,
                 type(classified).__name__,
+                _redact_secrets(str(classified)),
                 next_candidate.provider,
                 next_candidate.model_name,
             )
@@ -482,12 +508,15 @@ class ResilientChatModel(BaseChatModel):
         errors: list[tuple[str, Exception]] = []
 
         for idx, candidate in enumerate(self.candidates):
-            if self._is_provider_cooled_down(candidate) and idx < len(self.candidates) - 1:
+            if self._is_provider_cooled_down(candidate):
+                reason = self._cooldown_reason(candidate)
                 logger.info(
-                    "Skipping provider '%s' (model '%s', cooldown active); trying fallback.",
+                    "Skipping provider '%s' (model '%s'): %s",
                     candidate.provider,
                     candidate.model_name,
+                    reason,
                 )
+                errors.append((candidate.provider, LLMRateLimitError(reason)))
                 continue
 
             t0 = time.perf_counter()
@@ -519,6 +548,7 @@ class ResilientChatModel(BaseChatModel):
                     cached=False,
                     success=False,
                     error_type=type(classify_provider_error(exc)).__name__,
+                    error_detail=str(exc),
                 )
                 self._handle_candidate_failure(idx, candidate, exc, errors)
                 continue
@@ -541,12 +571,15 @@ class ResilientChatModel(BaseChatModel):
         errors: list[tuple[str, Exception]] = []
 
         for idx, candidate in enumerate(self.candidates):
-            if self._is_provider_cooled_down(candidate) and idx < len(self.candidates) - 1:
+            if self._is_provider_cooled_down(candidate):
+                reason = self._cooldown_reason(candidate)
                 logger.info(
-                    "Skipping provider '%s' (model '%s', cooldown active); trying fallback.",
+                    "Skipping provider '%s' (model '%s'): %s",
                     candidate.provider,
                     candidate.model_name,
+                    reason,
                 )
+                errors.append((candidate.provider, LLMRateLimitError(reason)))
                 continue
 
             t0 = time.perf_counter()
@@ -578,6 +611,7 @@ class ResilientChatModel(BaseChatModel):
                     cached=False,
                     success=False,
                     error_type=type(classify_provider_error(exc)).__name__,
+                    error_detail=str(exc),
                 )
                 self._handle_candidate_failure(idx, candidate, exc, errors)
                 continue

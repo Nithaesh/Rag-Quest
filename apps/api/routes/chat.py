@@ -44,6 +44,33 @@ async def health_check(
     )
 
 
+@router.get("/api/health/readiness", tags=["health"])
+async def health_readiness(
+    request: Request,
+    live: bool = False,
+    registry: ToolRegistry = Depends(get_tool_registry),  # noqa: B008
+) -> dict[str, Any]:
+    """Return detailed preflight readiness status for all stores and LLM providers."""
+    from core.agents.preflight import check_llm_health, check_readiness
+
+    report = check_readiness(tool_mode=registry.mode)
+    if live:
+        llm_ok, degraded, roles, detail = await check_llm_health()
+        report = report.model_copy(
+            update={
+                "llm_ready": llm_ok,
+                "degraded": degraded,
+                "llm_roles": roles,
+                "ready": (report.tool_mode == "real" and report.data_ready and llm_ok),
+                "warnings": (
+                    [*report.warnings, detail] if (not llm_ok or degraded) else report.warnings
+                ),
+            }
+        )
+    request.app.state.readiness = report
+    return report.model_dump(mode="json")
+
+
 @router.post("/api/chat", response_model=ChatResponse, tags=["chat"])
 async def chat(
     payload: ChatRequest,

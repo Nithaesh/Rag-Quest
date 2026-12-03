@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import threading
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol, runtime_checkable
 
@@ -90,6 +91,7 @@ class SentenceTransformerEmbedder:
         self.device: str | None = device
         self._model_loader = model_loader
         self._model: Any = None
+        self._model_lock = threading.Lock()
 
     @property
     def is_loaded(self) -> bool:
@@ -100,30 +102,34 @@ class SentenceTransformerEmbedder:
         if self._model is not None:
             return self._model
 
-        try:
-            if self._model_loader is not None:
-                model = self._model_loader(self.model_name)
-            else:
-                from sentence_transformers import SentenceTransformer
+        with self._model_lock:
+            if self._model is not None:
+                return self._model
 
-                kwargs: dict[str, Any] = {}
-                if self.device is not None:
-                    kwargs["device"] = self.device
-                model = SentenceTransformer(self.model_name, **kwargs)
-        except EmbeddingError:
-            raise
-        except Exception as exc:
-            raise EmbeddingError(
-                f"Failed to load embedding model '{self.model_name}': {exc}"
-            ) from exc
+            try:
+                if self._model_loader is not None:
+                    model = self._model_loader(self.model_name)
+                else:
+                    from sentence_transformers import SentenceTransformer
 
-        if model is None or not hasattr(model, "encode"):
-            raise EmbeddingError(
-                f"Loaded embedding model '{self.model_name}' does not provide an encode() method"
-            )
+                    kwargs: dict[str, Any] = {}
+                    if self.device is not None:
+                        kwargs["device"] = self.device
+                    model = SentenceTransformer(self.model_name, **kwargs)
+            except EmbeddingError:
+                raise
+            except Exception as exc:
+                raise EmbeddingError(
+                    f"Failed to load embedding model '{self.model_name}': {exc}"
+                ) from exc
 
-        self._model = model
-        return self._model
+            if model is None or not hasattr(model, "encode"):
+                raise EmbeddingError(
+                    f"Loaded embedding model '{self.model_name}' does not provide an encode() method"
+                )
+
+            self._model = model
+            return self._model
 
     def _encode_batch(self, model: Any, batch: list[str]) -> list[list[float]]:
         try:
@@ -164,3 +170,36 @@ class SentenceTransformerEmbedder:
         if not isinstance(text, str) or not text.strip():
             raise EmbeddingError("Query text must be a non-empty string")
         return self.embed_texts([text])[0]
+
+
+_SHARED_EMBEDDERS: dict[tuple[Any, ...], Embedder] = {}
+_SHARED_EMBEDDERS_LOCK = threading.Lock()
+
+
+def get_shared_embedder(
+    settings: RetrievalSettings | None = None,
+    *,
+    embedder_factory: Callable[..., Embedder] | None = None,
+) -> Embedder:
+    """Return a process-wide embedder for the configured model and batch size.
+
+    Every tool invocation used to construct a fresh ``HybridRetriever`` and a
+    fresh ``SentenceTransformerEmbedder``, which meant BGE weights were reloaded
+    repeatedly. Sharing the embedder instance preserves the exact model and
+    encoding settings while loading weights only once.
+    """
+    cfg = settings or load_retrieval_settings()
+    factory = embedder_factory or SentenceTransformerEmbedder
+    key = (cfg.embedding_model_name, cfg.embedding_batch_size, factory)
+    with _SHARED_EMBEDDERS_LOCK:
+        cached = _SHARED_EMBEDDERS.get(key)
+        if cached is None:
+            cached = factory(settings=cfg)
+            _SHARED_EMBEDDERS[key] = cached
+        return cached
+
+
+def clear_shared_embedders() -> None:
+    """Clear the process-wide embedder cache (intended for tests and reloads)."""
+    with _SHARED_EMBEDDERS_LOCK:
+        _SHARED_EMBEDDERS.clear()

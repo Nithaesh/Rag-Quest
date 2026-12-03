@@ -13,12 +13,12 @@ providers:
     reasoning_model: openai/gpt-oss-120b
   ollama:
     base_url: http://localhost:11434
-    fast_model: llama3.2
-    reasoning_model: qwen2.5:14b
+    fast_model: qwen2.5:3b
+    reasoning_model: qwen2.5:3b
 
 generation:
   temperature: 0.0
-  timeout_seconds: 60
+  timeout_seconds: 120
 
 retry:
   max_retries: 2

@@ -77,9 +77,9 @@ def test_multi_source_qa_flow_preserves_evidence_and_citations() -> None:
             (
                 "**Facts:**\n"
                 "- Allocated $140,000 to Northstar Media "
-                "[Q3_Marketing_Budget_Draft.pdf#page=2].\n"
+                "[DOC: Q3_Marketing_Budget_Draft.pdf#p2].\n"
                 "- Finance held the PO pending review "
-                "[slack:#finance-approvals@2026-11-10T09:15:00Z]."
+                "[SLACK: SL-MOCK-001]."
             )
         ]
     )
@@ -100,8 +100,8 @@ def test_multi_source_qa_flow_preserves_evidence_and_citations() -> None:
     assert resp["query_type"] == "multi_source"
     assert resp["tools_executed"] == ["search_documents", "search_comms"]
     assert len(resp["evidence"]) >= 3
-    assert "Q3_Marketing_Budget_Draft.pdf#page=2" in resp["citations"]
-    assert "slack:#finance-approvals@2026-11-10T09:15:00Z" in resp["citations"]
+    assert "[DOC: Q3_Marketing_Budget_Draft.pdf#p2]" in resp["citations"]
+    assert "[SLACK: SL-MOCK-001]" in resp["citations"]
 
 
 def test_unsupported_question_skips_tools() -> None:
@@ -151,9 +151,9 @@ def test_citation_check_revises_once_and_strips_if_still_invalid() -> None:
     reasoning_llm = _ScriptedChatModel(
         outputs=[
             # First draft includes an invented citation
-            "Budget was $140,000 [Q3_Marketing_Budget_Draft.pdf#page=2] [FAKE_CITATION.pdf].",
+            "Budget was $140,000 [DOC: Q3_Marketing_Budget_Draft.pdf#p2] [FAKE_CITATION.pdf].",
             # Revision keeps the real citation and drops the fake one
-            "Budget was $140,000 [Q3_Marketing_Budget_Draft.pdf#page=2].",
+            "Budget was $140,000 [DOC: Q3_Marketing_Budget_Draft.pdf#p2].",
         ]
     )
 
@@ -167,7 +167,7 @@ def test_citation_check_revises_once_and_strips_if_still_invalid() -> None:
     state = asyncio.run(graph.ainvoke({"question": "What is the Northstar budget?"}))
 
     assert reasoning_llm.calls == 2
-    assert state["response"]["citations"] == ["Q3_Marketing_Budget_Draft.pdf#page=2"]
+    assert state["response"]["citations"] == ["[DOC: Q3_Marketing_Budget_Draft.pdf#p2]"]
     assert "FAKE_CITATION.pdf" not in state["response"]["answer"]
 
 
@@ -185,7 +185,7 @@ def test_partial_tool_failure_preserves_successful_evidence_in_real_mode() -> No
                     source_type="document",
                     source_id="audit.pdf",
                     content="Real audit excerpt.",
-                    citation="audit.pdf#p1",
+                    citation="[DOC: audit.pdf#p1]",
                 )
             ],
         ),
@@ -205,7 +205,7 @@ def test_partial_tool_failure_preserves_successful_evidence_in_real_mode() -> No
         ]
     )
     reasoning_llm = _ScriptedChatModel(
-        outputs=["Audit found relevant record [audit.pdf#p1]."]
+        outputs=["Audit found relevant record [DOC: audit.pdf#p1]."]
     )
 
     graph = create_qa_graph(registry=registry, fast_llm=fast_llm, reasoning_llm=reasoning_llm)
@@ -214,7 +214,7 @@ def test_partial_tool_failure_preserves_successful_evidence_in_real_mode() -> No
     resp = state["response"]
     assert resp["status"] == "completed"
     assert resp["tools_executed"] == ["search_documents"]
-    assert resp["citations"] == ["audit.pdf#p1"]
+    assert resp["citations"] == ["[DOC: audit.pdf#p1]"]
     assert len(resp["errors"]) == 1
     assert "search_comms" in resp["errors"][0]
 

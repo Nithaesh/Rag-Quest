@@ -2,25 +2,31 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from core.llm.exceptions import LLMConfigurationError
+
+logger = logging.getLogger(__name__)
 
 ProviderName = Literal["gemini", "groq", "ollama"]
 TaskType = Literal["fast", "reasoning"]
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "llm.yaml"
 
+_GEMINI_REQUIRED_MODEL = "gemini-3.5-flash-lite"
+_GEMINI_LEGACY_MODEL_ALIASES = frozenset({"gemini-4-hydrogen"})
+
 _DEFAULT_MODELS: dict[ProviderName, dict[TaskType, str]] = {
     "gemini": {
-        "fast": "gemini-3.5-flash-lite",
-        "reasoning": "gemini-3.5-flash-lite",
+        "fast": _GEMINI_REQUIRED_MODEL,
+        "reasoning": _GEMINI_REQUIRED_MODEL,
     },
     "groq": {
         "fast": "openai/gpt-oss-20b",
@@ -101,6 +107,26 @@ def _load_yaml_defaults(config_path: Path) -> dict[str, Any]:
     return mapped
 
 
+def _normalize_legacy_gemini_model(value: str | None) -> str | None:
+    """Map retired Gemini aliases to the supported flash-lite model.
+
+    Shell/process environment variables intentionally override YAML, but a stale
+    exported ``LLM_GEMINI_*`` value must not silently route production traffic
+    to a retired model.
+    """
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if cleaned.lower() in _GEMINI_LEGACY_MODEL_ALIASES:
+        logger.warning(
+            "Ignoring retired Gemini model '%s'; using '%s' instead.",
+            value,
+            _GEMINI_REQUIRED_MODEL,
+        )
+        return _GEMINI_REQUIRED_MODEL
+    return cleaned
+
+
 class LLMSettings(BaseSettings):
     """Validated LLM configuration loaded from environment variables and config/llm.yaml."""
 
@@ -121,7 +147,10 @@ class LLMSettings(BaseSettings):
     llm_fallback_provider: ProviderName | None = "groq"
     llm_fast_provider: ProviderName | None = None
     llm_reasoning_provider: ProviderName | None = None
-    llm_ollama_enabled: bool = False
+    llm_ollama_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("LLM_OLLAMA_ENABLED", "OLLAMA_ENABLED"),
+    )
     llm_quota_cooldown_seconds: float = Field(default=120.0, ge=0.0)
     llm_503_max_retries: int = Field(default=1, ge=0, le=5)
     llm_503_cooldown_seconds: float = Field(default=60.0, ge=0.0)
@@ -173,6 +202,25 @@ class LLMSettings(BaseSettings):
     def _validate_retry_bounds(self) -> LLMSettings:
         if self.llm_retry_max_wait < self.llm_retry_min_wait:
             raise ValueError("llm_retry_max_wait must be >= llm_retry_min_wait")
+        return self
+
+    @model_validator(mode="after")
+    def _normalize_gemini_models(self) -> LLMSettings:
+        """Reject a retired Gemini alias even when it came from the shell environment."""
+        self.llm_gemini_fast_model = _normalize_legacy_gemini_model(
+            self.llm_gemini_fast_model
+        ) or _GEMINI_REQUIRED_MODEL
+        self.llm_gemini_reasoning_model = _normalize_legacy_gemini_model(
+            self.llm_gemini_reasoning_model
+        ) or _GEMINI_REQUIRED_MODEL
+
+        # Task-level overrides only apply to the primary provider. If Gemini is
+        # primary, normalize those too so a stale shell export cannot select it.
+        if self.llm_primary_provider == "gemini":
+            self.llm_fast_model = _normalize_legacy_gemini_model(self.llm_fast_model)
+            self.llm_reasoning_model = _normalize_legacy_gemini_model(
+                self.llm_reasoning_model
+            )
         return self
 
     def get_api_key(self, provider: ProviderName) -> str | None:

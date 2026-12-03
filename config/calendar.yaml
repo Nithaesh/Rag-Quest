@@ -1,0 +1,50 @@
+# Fiscal calendar and settlement lag configuration.
+# Justified by Q3_2026_Financial_Summary.pdf (p1-p2) and MWI_Creator_Monetization_Policy_v4.pdf,
+# which document quarterly close windows and post-quarter payout settlement cycles.
+
+quarters:
+  q1:
+    tokens: ["q1"]
+    start: "2026-01-01T00:00:00Z"
+    end: "2026-04-01T00:00:00Z"
+  q2:
+    tokens: ["q2"]
+    start: "2026-04-01T00:00:00Z"
+    end: "2026-07-01T00:00:00Z"
+  q3:
+    tokens: ["q3"]
+    start: "2026-07-01T00:00:00Z"
+    end: "2026-10-01T00:00:00Z"
+  q4:
+    tokens: ["q4"]
+    start: "2026-10-01T00:00:00Z"
+    end: "2027-01-01T00:00:00Z"
+
+months:
+  july:
+    tokens: ["july", "jul"]
+    start: "2026-07-01T00:00:00Z"
+    end: "2026-08-01T00:00:00Z"
+  august:
+    tokens: ["august", "aug"]
+    start: "2026-08-01T00:00:00Z"
+    end: "2026-09-01T00:00:00Z"
+  september:
+    tokens: ["september", "sept", "sep"]
+    start: "2026-09-01T00:00:00Z"
+    end: "2026-10-01T00:00:00Z"
+  october:
+    tokens: ["october", "oct"]
+    start: "2026-10-01T00:00:00Z"
+    end: "2026-11-01T00:00:00Z"
+  november:
+    tokens: ["november", "nov"]
+    start: "2026-11-01T00:00:00Z"
+    end: "2026-12-01T00:00:00Z"
+  december:
+    tokens: ["december", "dec"]
+    start: "2026-12-01T00:00:00Z"
+    end: "2027-01-01T00:00:00Z"
+
+settlement_lag_days:
+  payouts.paid_at: 15

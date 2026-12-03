@@ -46,15 +46,43 @@ export interface AnswerResponse {
   confidence: string;
 }
 
+export type InvestigationRunStatus = "accepted" | "running" | "completed" | "failed";
+
+export interface DirectAnswerItem {
+  label: string;
+  value: string;
+  citations: string[];
+  evidence_ids: string[];
+}
+
+export interface DirectAnswer {
+  items: DirectAnswerItem[];
+  summary: string;
+  confidence: number;
+  gaps: string[];
+}
+
 export interface InvestigationReport {
   title: string;
   summary: string;
+  status?: InvestigationRunStatus;
+  status_detail?: string;
+  synthesis_completed?: boolean;
+  providers_unavailable?: boolean;
+  tool_mode?: string;
+  data_ready?: boolean;
+  degraded_local_model?: boolean;
+  llm_usage?: Record<string, unknown>;
+  direct_answer?: DirectAnswer | null;
+  limitations?: string[];
   hypotheses: Hypothesis[];
   ranked_root_causes: unknown[];
   recommendations: unknown[];
   timeline: unknown[];
   contradictions: unknown[];
   gaps: string[];
+  errors?: string[];
+  warnings?: string[];
   evidence: Evidence[];
   report_markdown: string;
 }

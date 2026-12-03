@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -78,17 +81,126 @@ def _extract_status_code(exc: BaseException) -> int | None:
     return None
 
 
+_DURATION_TOKEN_RE = re.compile(
+    r"(?P<value>\d+(?:\.\d+)?)\s*"
+    r"(?P<unit>hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![A-Za-z])",
+    re.IGNORECASE,
+)
+_RETRY_HINT_RE = re.compile(
+    r"(?:try\s+again\s+in|retry[- ]after(?:\s*(?:in|:))?)\s+"
+    r"(?P<duration>\d+(?:\.\d+)?\s*[a-zA-Z]*(?:\s*\d+(?:\.\d+)?\s*[a-zA-Z]*)*)",
+    re.IGNORECASE,
+)
+
+
+def _parse_duration_text(value: str) -> float | None:
+    """Parse provider duration strings such as ``7m3.84s`` or ``9.5s``."""
+    matches = list(_DURATION_TOKEN_RE.finditer(value))
+    if not matches:
+        stripped = value.strip()
+        try:
+            seconds = float(stripped)
+        except ValueError:
+            return None
+        return seconds if seconds >= 0 else None
+
+    total = 0.0
+    for match in matches:
+        amount = float(match.group("value"))
+        unit = match.group("unit").lower()
+        if unit.startswith("h"):
+            total += amount * 3600.0
+        elif unit.startswith("m"):
+            total += amount * 60.0
+        else:
+            total += amount
+    return total
+
+
+def _header_value(exc: BaseException, name: str) -> str | None:
+    """Read a header from an exception or its attached HTTP response."""
+    containers: list[Any] = [getattr(exc, "headers", None)]
+    response = getattr(exc, "response", None)
+    if response is not None:
+        containers.append(getattr(response, "headers", None))
+
+    for headers in containers:
+        if not headers:
+            continue
+        try:
+            value = headers.get(name)
+        except AttributeError:
+            continue
+        if value:
+            return str(value)
+    return None
+
+
+def extract_retry_after_seconds(exc: BaseException) -> float | None:
+    """Best-effort extraction of provider ``retry-after`` guidance in seconds.
+
+    Handles numeric attributes, HTTP ``Retry-After`` headers, Groq
+    ``x-ratelimit-reset-tokens`` headers, and message hints such as
+    ``Please try again in 7m3.84s``.
+    """
+    attr_value: Any = getattr(exc, "retry_after", None)
+    if isinstance(attr_value, (int, float)) and attr_value >= 0:
+        return float(attr_value)
+    if isinstance(attr_value, str):
+        parsed = _parse_duration_text(attr_value)
+        if parsed is not None:
+            return parsed
+
+    for header_name in (
+        "retry-after",
+        "x-ratelimit-reset-tokens",
+        "x-ratelimit-reset-requests",
+        "x-ratelimit-reset",
+    ):
+        header_value = _header_value(exc, header_name)
+        if not header_value:
+            continue
+        parsed = _parse_duration_text(header_value)
+        if parsed is not None:
+            return parsed
+        try:
+            reset_at = parsedate_to_datetime(header_value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if reset_at.tzinfo is None:
+            reset_at = reset_at.replace(tzinfo=UTC)
+        return max(0.0, (reset_at - datetime.now(UTC)).total_seconds())
+
+    message = str(exc)
+    hint_match = _RETRY_HINT_RE.search(message)
+    if hint_match:
+        parsed = _parse_duration_text(hint_match.group("duration"))
+        if parsed is not None:
+            return parsed
+    return None
+
+
 def _is_daily_quota_message(upper_msg: str) -> bool:
     return any(
         marker in upper_msg
         for marker in (
             "PERDAY",
             "PER_DAY",
+            "PER DAY",
             "REQUESTS_PER_DAY",
+            "TOKENS_PER_DAY",
+            "TOKENS PER DAY",
             "GENERATEREQUESTSPERDAY",
             "DAILY QUOTA",
+            "DAILY LIMIT",
+            "DAILY RATE LIMIT",
+            "DAILY TOKEN",
             "QUOTA EXCEEDED",
             "LIMIT: 0",
+            "(TPD)",
+            " TPD",
+            "(RPD)",
+            " RPD",
         )
     )
 
@@ -160,7 +272,14 @@ def classify_provider_error(exc: BaseException) -> LLMError:
     if cls_name in ("AuthenticationError", "PermissionDeniedError") or status in (401, 403):
         return LLMAuthenticationError(message)
 
-    if cls_name == "RateLimitError" or status == 429 or "RESOURCE_EXHAUSTED" in upper_msg:
+    if (
+        cls_name == "RateLimitError"
+        or status == 429
+        or "429" in upper_msg
+        or "RESOURCE_EXHAUSTED" in upper_msg
+        or "RATE_LIMIT_EXCEEDED" in upper_msg
+        or "RATE LIMIT REACHED" in upper_msg
+    ):
         if _is_daily_quota_message(upper_msg):
             return LLMQuotaExhaustedError(message)
         return LLMRateLimitError(message)

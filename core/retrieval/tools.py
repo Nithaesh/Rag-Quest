@@ -36,9 +36,11 @@ except ImportError:
 
         def cite(source_type: str, source_ref: str, locator: str = "") -> str:
             """Format a canonical RagQuest citation string for the given source."""
+            from core.agents.tool_models import sanitize_doc_locator
+
             st = (source_type or "").strip().upper()
             ref = (source_ref or "").strip()
-            loc = (locator or "").strip()
+            loc = sanitize_doc_locator(locator) if st in _DOC_LIKE_TYPES else (locator or "").strip()
 
             if st in _DOC_LIKE_TYPES:
                 return f"[DOC: {ref}#{loc}]" if loc else f"[DOC: {ref}]"
@@ -113,13 +115,35 @@ def _chunk_to_evidence(chunk: RetrievedChunk, *, canonical_source_type: str) -> 
     if chunk.rerank_score is not None:
         meta["rerank_score"] = chunk.rerank_score
 
+    eff_locator = chunk.locator
+    if canonical_source_type == "DOC" and not (eff_locator or "").strip():
+        sec_idx = meta.get("section_index")
+        eff_locator = f"s{sec_idx}" if sec_idx else f"s{int(meta.get('chunk_index', 0)) + 1}"
+
+    eff_text = chunk.text
+    if canonical_source_type == "SLACK":
+        if meta.get("anchor_text"):
+            eff_text = str(meta["anchor_text"])
+        elif "\n" in chunk.text:
+            lines = [ln for ln in chunk.text.splitlines() if ln.strip()]
+            ts_tok = str(chunk.timestamp or "")
+            user_tok = str(meta.get("user_name") or "")
+            anchor_ln = next(
+                (ln for ln in lines if (ts_tok and ts_tok in ln) and (not user_tok or user_tok in ln)),
+                lines[len(lines) // 2] if lines else chunk.text,
+            )
+            ctx_lines = [ln for ln in lines if ln != anchor_ln]
+            eff_text = anchor_ln
+            if ctx_lines:
+                meta.setdefault("context", "\n".join(ctx_lines))
+
     return Evidence(
         evidence_id=chunk.chunk_id,
         source_type=canonical_source_type,
         source_ref=chunk.source_ref,
-        locator=chunk.locator,
-        citation=cite(canonical_source_type, chunk.source_ref, chunk.locator),
-        text=chunk.text,
+        locator=eff_locator,
+        citation=cite(canonical_source_type, chunk.source_ref, eff_locator),
+        text=eff_text,
         timestamp=chunk.timestamp,
         entities=entities,
         score=float(chunk.score),
@@ -269,13 +293,65 @@ def search_documents(
     )
 
 
+def _duckdb_email_fallback(query: str, limit: int = 8) -> list[Evidence]:
+    """Query DuckDB ``emails`` table when present and hybrid comms retrieval returned no emails."""
+    import os
+    from pathlib import Path
+
+    duck_path = Path(
+        os.getenv("MWI_DUCKDB_PATH") or Path(os.getenv("MWI_STORE_DIR", "data/store")) / "mwi.duckdb"
+    )
+    if not duck_path.is_file():
+        return []
+    try:
+        import duckdb
+
+        with duckdb.connect(str(duck_path), read_only=True) as conn:
+            tables = {r[0].lower() for r in conn.execute("SHOW TABLES").fetchall()}
+            if "emails" not in tables:
+                return []
+            cols = [r[1].lower() for r in conn.execute("PRAGMA table_info('emails')").fetchall()]
+            id_col = next((c for c in ("email_id", "id", "message_id") if c in cols), cols[0])
+            searchable = [c for c in cols if c in ("email_id", "id", "sender", "from_addr", "recipients", "subject", "body", "text")]
+            if not searchable:
+                return []
+            like_clause = " OR ".join(f"CAST({c} AS VARCHAR) ILIKE ?" for c in searchable)
+            params = [f"%{query.strip()}%"] * len(searchable)
+            rows = conn.execute(
+                f"SELECT * FROM emails WHERE {like_clause} LIMIT ?",
+                [*params, limit],
+            ).fetchall()
+            out: list[Evidence] = []
+            for idx, row in enumerate(rows, start=1):
+                rec = dict(zip(cols, row))
+                eid_val = str(rec.get(id_col) or f"EM-{idx}")
+                cit = cite("EMAIL", eid_val)
+                body = ", ".join(f"{k}={v}" for k, v in rec.items() if v is not None)
+                out.append(
+                    Evidence(
+                        evidence_id=f"duckdb-email-{eid_val}",
+                        source_type="EMAIL",
+                        source_ref=eid_val,
+                        locator="",
+                        citation=cit,
+                        text=body,
+                        timestamp=str(rec.get("timestamp") or rec.get("sent_at") or "") or None,
+                        score=0.85,
+                        metadata={"tool": "search_comms", "fallback": "duckdb_emails"},
+                    )
+                )
+            return out
+    except Exception:
+        return []
+
+
 def search_comms(
     query: str,
     k: int = 8,
     filters: dict[str, Any] | None = None,
 ) -> ToolResult:
     """Search communications (EMAIL and SLACK) via hybrid retrieval."""
-    return _run_scoped_tool(
+    res = _run_scoped_tool(
         "search_comms",
         query,
         k=k,
@@ -283,6 +359,12 @@ def search_comms(
         allowed_source_types=COMMS_SOURCE_TYPES,
         force_doc_source_type=False,
     )
+    has_email = any(str(ev.source_type or "").upper() == "EMAIL" for ev in res.evidence)
+    if not has_email and (not filters or str(filters.get("source_type", "")).upper() in {"", "EMAIL"}):
+        email_hits = _duckdb_email_fallback(query, limit=k)
+        if email_hits:
+            return res.model_copy(update={"evidence": [*res.evidence, *email_hits]})
+    return res
 
 
 def get_source_catalog() -> list[dict[str, Any]]:

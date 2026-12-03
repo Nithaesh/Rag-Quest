@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Callable
+
+import yaml
 
 from core.structured.schema import SchemaCard, select_relevant_schema_cards
 from core.structured.validate import DEFAULT_MAX_ROWS, SQLValidationError, ValidatedSQL, validate_sql
@@ -29,16 +33,36 @@ _ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z)?)\b")
 _TOP_N_RE = re.compile(r"\b(?:top|first|limit)\s+(\d+)\b", re.IGNORECASE)
 
 
-_MONTH_WINDOWS_2026: list[tuple[tuple[str, ...], str, str]] = [
-    (("q3",), "2026-07-01T00:00:00Z", "2026-10-01T00:00:00Z"),
-    (("q4",), "2026-10-01T00:00:00Z", "2027-01-01T00:00:00Z"),
-    (("july", "jul"), "2026-07-01T00:00:00Z", "2026-08-01T00:00:00Z"),
-    (("august", "aug"), "2026-08-01T00:00:00Z", "2026-09-01T00:00:00Z"),
-    (("september", "sept", "sep"), "2026-09-01T00:00:00Z", "2026-10-01T00:00:00Z"),
-    (("october", "oct"), "2026-10-01T00:00:00Z", "2026-11-01T00:00:00Z"),
-    (("november", "nov"), "2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z"),
-    (("december", "dec"), "2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z"),
-]
+_CALENDAR_PATH = Path(__file__).resolve().parents[2] / "config" / "calendar.yaml"
+
+
+def _load_calendar_config() -> tuple[list[tuple[tuple[str, ...], str, str]], dict[str, int]]:
+    """Load fiscal quarter/month windows and settlement lags from ``config/calendar.yaml``."""
+    if not _CALENDAR_PATH.is_file():
+        return [], {}
+    raw = yaml.safe_load(_CALENDAR_PATH.read_text(encoding="utf-8")) or {}
+    windows: list[tuple[tuple[str, ...], str, str]] = []
+    for section in ("quarters", "months"):
+        entries = raw.get(section) or {}
+        if isinstance(entries, dict):
+            for item in entries.values():
+                if not isinstance(item, dict):
+                    continue
+                tokens = tuple(str(t).lower() for t in (item.get("tokens") or []) if t)
+                start = str(item.get("start") or "")
+                end = str(item.get("end") or "")
+                if tokens and start and end:
+                    windows.append((tokens, start, end))
+    lags_raw = raw.get("settlement_lag_days") or {}
+    lags = {str(k): int(v) for k, v in lags_raw.items()} if isinstance(lags_raw, dict) else {}
+    return windows, lags
+
+
+def _apply_lag_iso(iso_ts: str, lag_days: int) -> str:
+    if lag_days <= 0:
+        return iso_ts
+    dt = datetime.fromisoformat(iso_ts.replace("Z", "+00:00")) + timedelta(days=lag_days)
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @dataclass(frozen=True)
@@ -58,7 +82,7 @@ def _allowed_schema_from_cards(cards: list[SchemaCard]) -> dict[str, set[str]]:
     return {c.table_name: {col["name"] for col in c.columns} for c in cards}
 
 
-def _explicit_columns_for_table(card: SchemaCard, alias: str | None = None, limit: int = 8) -> str:
+def _explicit_columns_for_table(card: SchemaCard, alias: str | None = None, limit: int = 20) -> str:
     cols = [col["name"] for col in card.columns[:limit]]
     if alias:
         return ", ".join(f"{alias}.{c}" for c in cols)
@@ -69,6 +93,8 @@ def _deterministic_sql_generator(
     question: str,
     selected_cards: list[SchemaCard],
     previous_error: str | None = None,
+    *,
+    apply_calendar_filter: bool = True,
 ) -> tuple[str, list[Any]]:
     """Generate parameterized, explicit-column DuckDB SQL from grounded schema cards."""
     if not selected_cards:
@@ -121,7 +147,21 @@ def _deterministic_sql_generator(
     use_payout_creator_join = (
         primary_card.table_name == "payouts"
         and "creators" in by_name
-        and any(tok in q_low for tok in ("creator", "kyc", "onboarding", "tier", "handle", "failed"))
+        and any(
+            tok in q_low
+            for tok in (
+                "creator",
+                "kyc",
+                "onboarding",
+                "tier",
+                "handle",
+                "fail",
+                "failed",
+                "unverified",
+                "not verified",
+                "requirement",
+            )
+        )
     )
     use_payout_approver_join = (
         primary_card.table_name == "payouts"
@@ -153,13 +193,30 @@ def _deterministic_sql_generator(
 
     # Bind status / tier / department / kyc filters from question terms conservatively
     p_cols = {c["name"] for c in primary_card.columns}
+    kyc_filter_applied = False
     if "kyc_status" in p_cols or use_payout_creator_join:
         target_alias = "c" if use_payout_creator_join else "t"
         for kyc_val in ("FAILED", "REJECTED", "PENDING", "VERIFIED"):
-            if kyc_val.lower() in q_low:
+            if re.search(rf"\b{kyc_val.lower()}\b", q_low):
                 where_clauses.append(f"{target_alias}.kyc_status = ?")
                 params.append(kyc_val)
+                kyc_filter_applied = True
                 break
+        if not kyc_filter_applied and any(
+            phrase in q_low
+            for phrase in (
+                "not verified",
+                "unverified",
+                "failing",
+                "failed",
+                "fail ",
+                "incomplete",
+                "without kyc",
+            )
+        ):
+            where_clauses.append(f"{target_alias}.kyc_status <> ?")
+            params.append("VERIFIED")
+            kyc_filter_applied = True
 
     if "tier" in p_cols or use_payout_creator_join:
         target_alias = "c" if use_payout_creator_join else "t"
@@ -177,6 +234,7 @@ def _deterministic_sql_generator(
                 break
 
     if "status" in p_cols:
+        status_matched = False
         for st in (
             "PAID",
             "PENDING",
@@ -195,7 +253,13 @@ def _deterministic_sql_generator(
             if re.search(rf"\b{st.lower()}\b", q_low):
                 where_clauses.append("LOWER(t.status) = ?")
                 params.append(st.lower())
+                status_matched = True
                 break
+        if not status_matched and not kyc_filter_applied and any(
+            tok in q_low for tok in ("fail", "failing")
+        ):
+            where_clauses.append("LOWER(t.status) LIKE ?")
+            params.append("fail%")
 
     if "approved_by" in p_cols and ("unapproved" in q_low or "without approver" in q_low or "missing approved_by" in q_low):
         where_clauses.append("t.approved_by IS NULL")
@@ -207,13 +271,15 @@ def _deterministic_sql_generator(
                 params.append(sev)
                 break
 
-    # Date window filters (quarters, month-year windows, or explicit ISO dates)
+    # Date window filters from config/calendar.yaml (with optional per-table settlement lag)
     date_col = primary_card.date_columns[0] if primary_card.date_columns else None
     matched_window: tuple[str, str] | None = None
-    if date_col:
-        for tokens, start_iso, end_iso in _MONTH_WINDOWS_2026:
+    calendar_windows, settlement_lags = _load_calendar_config()
+    if apply_calendar_filter and date_col:
+        for tokens, start_iso, end_iso in calendar_windows:
             if any(re.search(rf"\b{tok}\b", q_low) for tok in tokens):
-                matched_window = (start_iso, end_iso)
+                lag_days = settlement_lags.get(f"{primary_card.table_name}.{date_col}", 0)
+                matched_window = (start_iso, _apply_lag_iso(end_iso, lag_days))
                 break
     if date_col and matched_window is not None:
         where_clauses.append(f"t.{date_col} >= ?")
@@ -232,13 +298,20 @@ def _deterministic_sql_generator(
 
     # Build FROM + JOIN
     from_sql = f"FROM {primary_card.table_name} AS t"
-    select_list = _explicit_columns_for_table(primary_card, alias="t")
+    select_cols = [col["name"] for col in primary_card.columns[:20]]
+    select_parts = [f"t.{c}" for c in select_cols]
+    selected_names = set(select_cols)
     if use_payout_creator_join:
         from_sql += " JOIN creators AS c ON t.creator_id = c.creator_id"
-        select_list += ", c.handle, c.tier, c.kyc_status"
+        for col in by_name["creators"].columns[:20]:
+            cname = col["name"]
+            if cname not in selected_names:
+                select_parts.append(f"c.{cname}")
+                selected_names.add(cname)
     if use_payout_approver_join:
         from_sql += " LEFT JOIN employees AS e ON t.approved_by = e.emp_id"
-        select_list += ", e.name AS approver_name, e.role AS approver_role"
+        select_parts.extend(["e.name AS approver_name", "e.role AS approver_role"])
+    select_list = ", ".join(select_parts)
 
     where_sql = f" WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
 

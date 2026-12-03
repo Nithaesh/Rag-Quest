@@ -9,7 +9,7 @@ from typing import Any
 from qdrant_client import QdrantClient, models
 
 from core.ingest.config import RetrievalSettings, load_retrieval_settings
-from core.ingest.embed import Embedder, SentenceTransformerEmbedder
+from core.ingest.embed import Embedder, SentenceTransformerEmbedder, get_shared_embedder
 from core.retrieval.bm25 import fetch_fts_chunks_by_ids
 from core.retrieval.models import (
     DenseSearchError,
@@ -124,7 +124,12 @@ class DenseRetriever:
     def _get_embedder(self) -> Embedder:
         if self._embedder is None:
             cfg = self.settings or load_retrieval_settings()
-            self._embedder = SentenceTransformerEmbedder(settings=cfg)
+            self._embedder = get_shared_embedder(
+                cfg,
+                # Pass the module-level symbol so existing monkeypatch-based
+                # tests continue to substitute its factory.
+                embedder_factory=SentenceTransformerEmbedder,
+            )
         return self._embedder
 
     def search(

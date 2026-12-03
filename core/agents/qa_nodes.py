@@ -286,15 +286,24 @@ class QANodeSuite:
             token = raw_ref.strip()
             if token.upper() in _IGNORED_BRACKET_TAGS:
                 continue
-            if token in valid_refs:
-                if token not in valid_found:
-                    valid_found.append(token)
+            canonical = (
+                token
+                if token in valid_refs
+                else (f"[{token}]" if f"[{token}]" in valid_refs else None)
+            )
+            if canonical is not None:
+                if canonical not in valid_found:
+                    valid_found.append(canonical)
                 continue
 
             # Support comma-separated citations inside one bracket if all parts are valid
             parts = [p.strip() for p in token.split(",") if p.strip()]
-            if len(parts) > 1 and all(part in valid_refs for part in parts):
-                for part in parts:
+            resolved_parts = [
+                p if p in valid_refs else (f"[{p}]" if f"[{p}]" in valid_refs else "")
+                for p in parts
+            ]
+            if len(parts) > 1 and all(resolved_parts):
+                for part in resolved_parts:
                     if part not in valid_found:
                         valid_found.append(part)
             elif token not in invalid_found:

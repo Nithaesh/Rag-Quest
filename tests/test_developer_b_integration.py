@@ -210,5 +210,5 @@ def test_map_report_for_frontend_populates_timeline_from_evidence() -> None:
         }
     )
     assert len(mapped["timeline"]) == 2
-    assert mapped["timeline"][0]["ts"] == "2026-08-14T10:00:00Z"
+    assert mapped["timeline"][0]["ts"] == "2026-08-14 10:00 UTC"
     assert "First event" in mapped["timeline"][0]["event"]

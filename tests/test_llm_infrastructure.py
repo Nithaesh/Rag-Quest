@@ -62,6 +62,15 @@ def test_missing_primary_credentials_raise_actionable_error(
 ) -> None:
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    for var in (
+        "LLM_PRIMARY_PROVIDER",
+        "LLM_FALLBACK_PROVIDER",
+        "LLM_FAST_PROVIDER",
+        "LLM_REASONING_PROVIDER",
+        "LLM_OLLAMA_ENABLED",
+        "OLLAMA_ENABLED",
+    ):
+        monkeypatch.delenv(var, raising=False)
     settings = load_llm_settings(load_env_file=False)
 
     with pytest.raises(LLMConfigurationError, match="GEMINI_API_KEY"):
@@ -74,6 +83,15 @@ def test_factory_constructs_configured_models(
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
     monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
     monkeypatch.setenv("LLM_CACHE_DIR", str(tmp_path / "cache"))
+    for var in (
+        "LLM_PRIMARY_PROVIDER",
+        "LLM_FALLBACK_PROVIDER",
+        "LLM_FAST_PROVIDER",
+        "LLM_REASONING_PROVIDER",
+        "LLM_OLLAMA_ENABLED",
+        "OLLAMA_ENABLED",
+    ):
+        monkeypatch.delenv(var, raising=False)
 
     settings = load_llm_settings(load_env_file=False)
     fast = get_llm(task="fast", settings=settings)
@@ -86,7 +104,7 @@ def test_factory_constructs_configured_models(
             ("groq", "openai/gpt-oss-20b"),
         ]
         assert reasoning.provider_chain == [
-            ("gemini", "gemini-4-hydrogen"),
+            ("gemini", "gemini-3.5-flash-lite"),
             ("groq", "openai/gpt-oss-120b"),
         ]
     finally:
@@ -252,7 +270,7 @@ def test_gemini_daily_quota_exhaustion_skips_retries_and_cools_down(tmp_path: Pa
         task="reasoning",
         temperature=0.0,
         candidates=[
-            ProviderCandidate(provider="gemini", model_name="gemini-4-hydrogen", model=primary),
+            ProviderCandidate(provider="gemini", model_name="gemini-3.5-flash-lite", model=primary),
             ProviderCandidate(provider="groq", model_name="openai/gpt-oss-120b", model=fallback),
         ],
         max_retries=2,
@@ -282,7 +300,7 @@ def test_gemini_503_retries_then_falls_back_to_groq(tmp_path: Path) -> None:
         task="reasoning",
         temperature=0.0,
         candidates=[
-            ProviderCandidate(provider="gemini", model_name="gemini-4-hydrogen", model=primary),
+            ProviderCandidate(provider="gemini", model_name="gemini-3.5-flash-lite", model=primary),
             ProviderCandidate(provider="groq", model_name="openai/gpt-oss-120b", model=fallback),
         ],
         max_retries=2,
@@ -321,7 +339,7 @@ def test_groq_tool_call_success_via_fallback(tmp_path: Path) -> None:
         task="reasoning",
         temperature=0.0,
         candidates=[
-            ProviderCandidate(provider="gemini", model_name="gemini-4-hydrogen", model=primary),
+            ProviderCandidate(provider="gemini", model_name="gemini-3.5-flash-lite", model=primary),
             ProviderCandidate(provider="groq", model_name="openai/gpt-oss-120b", model=fallback),
         ],
         max_retries=0,
@@ -354,7 +372,7 @@ def test_groq_missing_tool_call_falls_back_to_json_prompt(tmp_path: Path) -> Non
         task="reasoning",
         temperature=0.0,
         candidates=[
-            ProviderCandidate(provider="gemini", model_name="gemini-4-hydrogen", model=primary),
+            ProviderCandidate(provider="gemini", model_name="gemini-3.5-flash-lite", model=primary),
             ProviderCandidate(provider="groq", model_name="openai/gpt-oss-120b", model=fallback),
         ],
         max_retries=0,

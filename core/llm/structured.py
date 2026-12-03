@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import TypeVar
@@ -17,8 +18,31 @@ logger = logging.getLogger(__name__)
 TModel = TypeVar("TModel", bound=BaseModel)
 
 
+def extract_json_objects(raw_text: str) -> list[str]:
+    """Extract all candidate JSON objects from raw model output."""
+    cleaned = raw_text.strip()
+    decoder = json.JSONDecoder()
+    candidates: list[str] = []
+    idx = 0
+    while idx < len(cleaned):
+        start = cleaned.find("{", idx)
+        if start == -1:
+            break
+        try:
+            obj, end = decoder.raw_decode(cleaned, start)
+            if isinstance(obj, dict):
+                candidates.append(cleaned[start:end])
+            idx = end
+        except json.JSONDecodeError:
+            idx = start + 1
+    return candidates
+
+
 def extract_json_object(raw_text: str) -> str:
     """Extract a JSON object from raw model output, stripping Markdown fences."""
+    candidates = extract_json_objects(raw_text)
+    if candidates:
+        return candidates[-1]
     cleaned = raw_text.strip()
     fence_match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL)
     if fence_match:
@@ -73,10 +97,19 @@ async def invoke_structured_with_fallback(
         schema_cls.__name__,
         structured_error,
     )
-    schema_hint = schema_cls.model_json_schema()
+    schema_hint = json.dumps(schema_cls.model_json_schema())
     fallback_prompt = (
         f"{prompt}\n\n"
-        f"Respond ONLY with valid JSON matching this schema:\n{schema_hint}"
+        f"Respond ONLY with a single valid JSON object (not the schema) matching:\n{schema_hint}"
     )
     raw_msg = await llm.ainvoke(fallback_prompt)
+    candidates = extract_json_objects(raw_msg.text)
+    last_error: Exception | None = None
+    for candidate in reversed(candidates):
+        try:
+            return schema_cls.model_validate_json(candidate)
+        except ValidationError as exc:
+            last_error = exc
+    if last_error is not None:
+        raise last_error
     return schema_cls.model_validate_json(extract_json_object(raw_msg.text))

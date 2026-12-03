@@ -520,6 +520,33 @@ def query_sql(
         _repair_attempts=plan.repair_attempts,
         _selected_cards=plan.selected_cards,
     )
+    if (
+        generator_fn is None
+        and res.get("success")
+        and (res.get("truncation") or {}).get("returned_count", 0) == 0
+    ):
+        from core.structured.nl2sql import _deterministic_sql_generator
+
+        soft_plan = plan_and_validate_nl_sql(
+            question,
+            cards,
+            max_rows=max_rows,
+            max_repairs=max_repairs,
+            generator_fn=lambda q, sc, err: _deterministic_sql_generator(
+                q, sc, err, apply_calendar_filter=False
+            ),
+        )
+        if soft_plan.success and soft_plan.validated_sql is not None:
+            res = run_validated_sql(
+                store,
+                soft_plan.validated_sql.normalized_sql,
+                soft_plan.validated_sql.params,
+                max_rows=max_rows,
+                timeout_seconds=timeout_seconds,
+                sqlite_path=sqlite_path,
+                _repair_attempts=soft_plan.repair_attempts,
+                _selected_cards=soft_plan.selected_cards,
+            )
     res["tool_name"] = "query_sql"
     res["query_metadata"]["question"] = question
     return res
@@ -584,10 +611,13 @@ def search_logs(
             provenance={},
         ).to_dict()
 
+    from core.structured.logs import is_log_source_file
+
     wanted_files = set(log_files) if log_files else None
     files = sorted(
-        p for p in dir_path.iterdir()
-        if p.is_file() and (wanted_files is None or p.name in wanted_files)
+        p
+        for p in dir_path.iterdir()
+        if is_log_source_file(p) and (wanted_files is None or p.name in wanted_files)
     )
 
     q_low = query_text.lower() if query_text else None

@@ -3,6 +3,7 @@ import type {
   AnswerResponse,
   Evidence,
   InvestigationReport,
+  InvestigationRunStatus,
   SourceType,
   TraceEvent,
 } from "./types";
@@ -92,41 +93,68 @@ export async function postChat(
   };
 }
 
+const _inFlightInvestigate = new Map<
+  string,
+  Promise<{ run_id: string; status: InvestigationRunStatus }>
+>();
+
 export async function postInvestigate(
   question: string,
   mock = isMockMode(),
   depth = 3,
-): Promise<{ run_id: string }> {
+): Promise<{ run_id: string; status: InvestigationRunStatus }> {
   if (mock) {
-    return { run_id: fixtureData.run_id };
+    return { run_id: fixtureData.run_id, status: "accepted" };
   }
 
-  const res = await fetch(`${API_BASE}/api/investigate`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, depth }),
-  });
-  if (!res.ok) {
-    throw new Error(`Investigation start failed (${res.status})`);
+  const key = `${depth}|${question.trim()}`;
+  const existing = _inFlightInvestigate.get(key);
+  if (existing) {
+    return existing;
   }
-  return (await res.json()) as { run_id: string };
+
+  const reqPromise = (async () => {
+    const res = await fetch(`${API_BASE}/api/investigate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, depth }),
+    });
+    if (!res.ok) {
+      throw new Error(`Investigation start failed (${res.status})`);
+    }
+    return (await res.json()) as { run_id: string; status: InvestigationRunStatus };
+  })();
+
+  _inFlightInvestigate.set(key, reqPromise);
+  setTimeout(() => {
+    if (_inFlightInvestigate.get(key) === reqPromise) {
+      _inFlightInvestigate.delete(key);
+    }
+  }, 2000);
+
+  return reqPromise;
 }
 
 export function streamInvestigation(
   runId: string,
   callbacks: {
     onTrace: (event: TraceEvent) => void;
+    onStatus?: (status: InvestigationRunStatus, detail?: string, gaps?: string[]) => void;
     onFinal: (report: InvestigationReport) => void;
-    onError: (message: string) => void;
+    onError: (message: string, gaps?: string[]) => void;
   },
   mock = isMockMode(),
 ): () => void {
   if (mock) {
     const events = fixtureData.trace as unknown as TraceEvent[];
-    const report = fixtureData.report as unknown as InvestigationReport;
+    const report = {
+      ...(fixtureData.report as unknown as InvestigationReport),
+      status: "completed" as const,
+    };
     const timers: number[] = [];
     let cancelled = false;
 
+    callbacks.onStatus?.("running");
     events.forEach((ev, idx) => {
       const id = window.setTimeout(() => {
         if (!cancelled) callbacks.onTrace(ev);
@@ -135,7 +163,10 @@ export function streamInvestigation(
     });
 
     const finalTimer = window.setTimeout(() => {
-      if (!cancelled) callbacks.onFinal(report);
+      if (!cancelled) {
+        callbacks.onStatus?.("completed");
+        callbacks.onFinal(report);
+      }
     }, events.length * 450 + 250);
     timers.push(finalTimer);
 
@@ -146,6 +177,27 @@ export function streamInvestigation(
   }
 
   const es = new EventSource(`${API_BASE}/api/investigate/${encodeURIComponent(runId)}/stream`);
+  let closed = false;
+  const close = () => {
+    if (!closed) {
+      closed = true;
+      es.close();
+    }
+  };
+
+  es.addEventListener("status", (e) => {
+    try {
+      const payload = JSON.parse((e as MessageEvent).data) as {
+        status: InvestigationRunStatus;
+        detail?: string;
+        gaps?: string[];
+      };
+      callbacks.onStatus?.(payload.status, payload.detail, payload.gaps);
+    } catch {
+      callbacks.onError("Malformed status event from server.");
+      close();
+    }
+  });
   es.addEventListener("trace", (e) => {
     try {
       callbacks.onTrace(JSON.parse((e as MessageEvent).data) as TraceEvent);
@@ -155,20 +207,43 @@ export function streamInvestigation(
   });
   es.addEventListener("final", (e) => {
     try {
-      callbacks.onFinal(JSON.parse((e as MessageEvent).data) as InvestigationReport);
+      const report = JSON.parse((e as MessageEvent).data) as InvestigationReport;
+      if (report.status === "failed") {
+        callbacks.onError(
+          report.status_detail || "Investigation failed to produce a verified conclusion.",
+          report.gaps,
+        );
+      } else {
+        callbacks.onFinal(report);
+      }
     } catch {
       callbacks.onError("Malformed final report from server.");
     } finally {
-      es.close();
+      close();
     }
   });
-  es.onerror = () => {
-    callbacks.onError(
-      "The database query failed: the table name wasn't found. Try rephrasing, or check Sources.",
-    );
-    es.close();
-  };
-  return () => es.close();
+  es.addEventListener("error", (e) => {
+    const evt = e as MessageEvent;
+    if (typeof evt.data === "string" && evt.data) {
+      try {
+        const payload = JSON.parse(evt.data) as {
+          error?: string;
+          detail?: string;
+          gaps?: string[];
+        };
+        callbacks.onError(
+          payload.detail || payload.error || "Investigation failed.",
+          payload.gaps,
+        );
+      } catch {
+        callbacks.onError("Investigation failed.");
+      }
+    } else if (!closed) {
+      callbacks.onError("Investigation stream disconnected before completion.");
+    }
+    close();
+  });
+  return close;
 }
 
 export async function getInvestigationReport(

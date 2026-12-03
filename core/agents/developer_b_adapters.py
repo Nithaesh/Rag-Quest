@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from collections.abc import Iterable
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -177,28 +179,281 @@ def _require_duckdb_store(
     return DuckDBStore(duckdb_path), None
 
 
-def real_query_sql(question: str, max_rows: int = 200) -> ToolResult:
-    """Real adapter for Developer B's ``query_sql``."""
+def _enrich_rows_with_decimal_metrics(rows: Any) -> Any:
+    """Compute exact Decimal derived metrics (net = gross - fee, fee %) from returned SQL rows."""
+    if not isinstance(rows, list):
+        return rows
+    enriched: list[Any] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            enriched.append(row)
+            continue
+        item = dict(row)
+        gross_raw = item.get("gross_inr")
+        fee_raw = item.get("platform_fee_inr")
+        if gross_raw is not None and fee_raw is not None:
+            try:
+                gross_d = Decimal(str(gross_raw))
+                fee_d = Decimal(str(fee_raw))
+                item["computed_net_inr"] = float((gross_d - fee_d).quantize(Decimal("0.01")))
+                if gross_d > 0:
+                    pct = (fee_d / gross_d * Decimal("100")).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
+                    item["computed_platform_fee_pct"] = float(pct)
+            except (InvalidOperation, ValueError):
+                pass
+        enriched.append(item)
+    return enriched
+
+
+def _build_llm_sql_generator() -> Any:
+    """Create a synchronous LLM SQLGeneratorFn backed by get_llm(task='reasoning')."""
+    from core.llm.audit import llm_node_context
+    from core.llm.factory import get_llm
+    from core.llm.structured import extract_json_objects
+    from core.structured.validate import SQLValidationError
+
+    def _generate(
+        question: str,
+        selected_cards: list[Any],
+        previous_error: str | None = None,
+    ) -> tuple[str, list[Any]]:
+        cards_text = "\n".join(
+            f"- Table {c.table_name}: cols={[(col['name'], col['type']) for col in c.columns]} "
+            f"pk={c.primary_key} fks={c.foreign_keys} samples={c.sample_values}"
+            for c in selected_cards
+        )
+        err_note = (
+            f"\nPrevious SQL validation error to fix: {previous_error}"
+            if previous_error
+            else ""
+        )
+        prompt = (
+            "Generate a single read-only DuckDB SELECT query using '?' positional parameters "
+            "for all filter literals. Never use SELECT *. Include primary key columns when "
+            "selecting rows. Return ONLY valid JSON: {\"sql\": \"...\", \"params\": [...]}.\n\n"
+            f"Question: {question}\n\n"
+            f"Schema cards:\n{cards_text}{err_note}"
+        )
+        try:
+            llm = get_llm(task="reasoning")
+            with llm_node_context("sql:nl2sql"):
+                msg = llm.invoke(prompt)
+            candidates = extract_json_objects(str(msg.text))
+            for cand in reversed(candidates):
+                parsed = json.loads(cand)
+                if isinstance(parsed, dict) and isinstance(parsed.get("sql"), str):
+                    params = parsed.get("params") or []
+                    if isinstance(params, list):
+                        return parsed["sql"], params
+        except Exception as exc:
+            raise SQLValidationError(
+                f"LLM SQL generation unavailable: {exc}", code="LLM_NL2SQL_ERROR"
+            ) from exc
+        raise SQLValidationError("LLM did not return valid SQL JSON.", code="LLM_NL2SQL_ERROR")
+
+    return _generate
+
+
+def _sql_evidence_from_response(
+    resp: dict[str, Any],
+    *,
+    tool_name: str,
+    schema_cards: list[Any] | None = None,
+    query_text: str = "",
+    sql_text: str = "",
+) -> list[Evidence]:
+    """Build per-row, per-table SQL Evidence items with canonical ``[SQL: table:pk]`` citations."""
+    refs = list(resp.get("source_references") or [])
+    raw_data = resp.get("data")
+    rows = raw_data if isinstance(raw_data, list) else (raw_data.get("rows", []) if isinstance(raw_data, dict) else [])
+    provenance = resp.get("provenance") or {}
+    resolved_sql = sql_text or str(provenance.get("sql") or (raw_data.get("sql") if isinstance(raw_data, dict) else "") or "")
+    sql_low = resolved_sql.lower()
+
+    items: list[Evidence] = []
+    seen_citations: set[str] = set()
+
+    if rows and schema_cards:
+        cols_by_table: dict[str, set[str]] = {}
+        for card in schema_cards:
+            tname = str(getattr(card, "table_name", "") or "")
+            if tname:
+                cols_by_table[tname] = {
+                    str(c.get("name") if isinstance(c, dict) else c)
+                    for c in (getattr(card, "columns", []) or [])
+                }
+
+        idx = 0
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            table_pks: list[tuple[str, str]] = []
+            for card in schema_cards:
+                tname = str(getattr(card, "table_name", "") or "")
+                pk_cols = list(getattr(card, "primary_key", []) or [])
+                if tname and len(pk_cols) == 1:
+                    pk_col = pk_cols[0]
+                    val = row.get(pk_col)
+                    if val is not None and str(val).strip() != "":
+                        table_pks.append((tname, str(val).strip()))
+                for fk in getattr(card, "foreign_keys", []) or []:
+                    from_col = str(fk.get("from_column") or "")
+                    to_table = str(fk.get("to_table") or "")
+                    if (
+                        from_col
+                        and to_table
+                        and from_col in row
+                        and row.get(from_col) is not None
+                        and str(row.get(from_col)).strip() != ""
+                        and (not sql_low or to_table.lower() in sql_low or tname.lower() in sql_low)
+                    ):
+                        table_pks.append((to_table, str(row.get(from_col)).strip()))
+
+            for tname, pk_val in table_pks:
+                cit = f"[SQL: {tname}:{pk_val}]"
+                if cit in seen_citations:
+                    continue
+                seen_citations.add(cit)
+                idx += 1
+                digest = hashlib.sha1(cit.encode("utf-8")).hexdigest()[:10]
+                t_cols = cols_by_table.get(tname, set())
+                filtered_pairs: list[str] = []
+                for k, v in row.items():
+                    if v is None:
+                        continue
+                    if not t_cols or k in t_cols:
+                        filtered_pairs.append(f"{k}={v}")
+                    elif tname == "employees" and k in ("approver_name", "approver_role"):
+                        filtered_pairs.append(f"{k.replace('approver_', '')}={v}")
+                if not filtered_pairs:
+                    filtered_pairs = [f"{k}={v}" for k, v in row.items() if v is not None]
+                row_text = ", ".join(filtered_pairs)
+                items.append(
+                    Evidence(
+                        evidence_id=f"{tool_name}-{idx}-{digest}",
+                        source_type="sql",
+                        source_id=cit,
+                        source_ref=cit,
+                        locator=cit,
+                        content=row_text or f"Grounded SQL record: {cit}",
+                        citation=cit,
+                        score=1.0,
+                        metadata={
+                            "tool_name": tool_name,
+                            "table": tname,
+                            "primary_key": pk_val,
+                            "query": query_text,
+                            "sql": resolved_sql,
+                            "simulated": False,
+                        },
+                    )
+                )
+        if items:
+            return items
+
+    if not refs:
+        return []
+
+    # Fallback: map PK tokens from source_references to formatted row summaries.
+    row_by_pk: dict[str, str] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        row_text = ", ".join(f"{k}={v}" for k, v in row.items() if v is not None)
+        for v in row.values():
+            if v is not None:
+                row_by_pk[str(v).strip().upper()] = row_text
+
+    for idx, raw_ref in enumerate(refs, start=1):
+        ref = str(raw_ref).strip()
+        if not ref or ref in seen_citations:
+            continue
+        seen_citations.add(ref)
+        pk_token = ref.rstrip("]").split(":")[-1].strip().upper() if ":" in ref else ""
+        row_summary = row_by_pk.get(pk_token, "")
+        if not row_summary and rows:
+            row_summary = "; ".join(
+                ", ".join(f"{k}={v}" for k, v in r.items() if v is not None)
+                for r in rows[:3]
+                if isinstance(r, dict)
+            )
+        digest = hashlib.sha1(ref.encode("utf-8")).hexdigest()[:10]
+        items.append(
+            Evidence(
+                evidence_id=f"{tool_name}-{idx}-{digest}",
+                source_type="sql",
+                source_id=ref,
+                source_ref=ref,
+                locator=ref,
+                content=row_summary or f"Grounded SQL record: {ref}",
+                citation=ref,
+                score=1.0,
+                metadata={
+                    "tool_name": tool_name,
+                    "query": query_text,
+                    "sql": resolved_sql,
+                    "simulated": False,
+                },
+            )
+        )
+    return items
+
+
+def real_query_sql(
+    question: str,
+    max_rows: int = 200,
+    *,
+    use_llm: bool = True,
+) -> ToolResult:
+    """Real adapter for Developer B's ``query_sql`` with LLM NL2SQL + deterministic fallback."""
     paths = _resolve_paths()
     store, err_res = _require_duckdb_store(paths, "query_sql")
     if err_res is not None or store is None:
         return err_res  # type: ignore[return-value]
 
-    resp = b_query_sql(
-        store,
-        question,
-        max_rows=max_rows,
-        sqlite_path=paths["sqlite_path"],
-    )
+    resp: dict[str, Any] | None = None
+    if use_llm:
+        try:
+            llm_gen = _build_llm_sql_generator()
+            candidate = b_query_sql(
+                store,
+                question,
+                max_rows=max_rows,
+                generator_fn=llm_gen,
+                sqlite_path=paths["sqlite_path"],
+            )
+            if candidate.get("success"):
+                resp = candidate
+        except Exception:
+            resp = None
+
+    if resp is None:
+        resp = b_query_sql(
+            store,
+            question,
+            max_rows=max_rows,
+            generator_fn=None,
+            sqlite_path=paths["sqlite_path"],
+        )
+
     data = resp.get("data")
     if isinstance(data, list):
-        data = {"question": question, "rows": data}
+        data = {"question": question, "rows": _enrich_rows_with_decimal_metrics(data)}
     elif isinstance(data, dict):
-        data = {"question": question, **data}
+        rows = _enrich_rows_with_decimal_metrics(data.get("rows"))
+        data = {"question": question, **data, **({"rows": rows} if "rows" in data else {})}
+    from core.structured.schema import build_schema_cards_from_duckdb
+
+    cards = build_schema_cards_from_duckdb(store, sqlite_path=paths["sqlite_path"])
     return _tool_response_to_result(
         resp,
         tool_name="query_sql",
         default_source_type="sql",
+        evidence_override=_sql_evidence_from_response(
+            resp, tool_name="query_sql", schema_cards=cards, query_text=question
+        ),
         data_override=data,
     )
 
@@ -217,13 +472,20 @@ def real_run_validated_sql(sql: str) -> ToolResult:
     )
     data = resp.get("data")
     if isinstance(data, list):
-        data = {"sql": sql, "rows": data}
+        data = {"sql": sql, "rows": _enrich_rows_with_decimal_metrics(data)}
     elif isinstance(data, dict):
-        data = {"sql": sql, **data}
+        rows = _enrich_rows_with_decimal_metrics(data.get("rows"))
+        data = {"sql": sql, **data, **({"rows": rows} if "rows" in data else {})}
+    from core.structured.schema import build_schema_cards_from_duckdb
+
+    cards = build_schema_cards_from_duckdb(store, sqlite_path=paths["sqlite_path"])
     return _tool_response_to_result(
         resp,
         tool_name="run_validated_sql",
         default_source_type="sql",
+        evidence_override=_sql_evidence_from_response(
+            resp, tool_name="run_validated_sql", schema_cards=cards, sql_text=sql
+        ),
         data_override=data,
     )
 
@@ -271,21 +533,25 @@ def real_search_logs(
         records = raw_data
     else:
         records = []
-    for idx, rec in enumerate(records, start=1):
+    for idx, rec in enumerate(records[:20], start=1):
         if not isinstance(rec, dict):
             continue
-        loc = str(rec.get("locator") or f"[LOG: record:{idx}]")
+        raw_loc = str(rec.get("locator") or rec.get("citation_locator") or "").strip()
+        if not raw_loc and rec.get("source_file") and rec.get("line_number"):
+            raw_loc = f"[LOG: {Path(str(rec['source_file'])).name}:{rec['line_number']}]"
+        if not raw_loc or raw_loc.startswith("[LOG: record:"):
+            continue
         msg = str(rec.get("raw_line") or rec.get("message") or rec)
-        digest = hashlib.sha1(loc.encode("utf-8")).hexdigest()[:10]
+        digest = hashlib.sha1(raw_loc.encode("utf-8")).hexdigest()[:10]
         evidence.append(
             Evidence(
                 evidence_id=f"search_logs-{idx}-{digest}",
                 source_type="log",
-                source_id=loc,
-                source_ref=loc,
-                locator=loc,
+                source_id=raw_loc,
+                source_ref=raw_loc,
+                locator=raw_loc,
                 content=msg,
-                citation=loc,
+                citation=raw_loc,
                 timestamp=rec.get("timestamp_utc"),
                 metadata={"tool_name": "search_logs", "simulated": False},
             )
@@ -346,10 +612,68 @@ def real_resolve_entity(name_or_id: str) -> ToolResult:
             "canonical_name": data.get("canonical_name") or name_or_id,
             "entity_type": data.get("entity_type") or "unknown",
         }
+    # Build rich evidence rows from DuckDB instead of bare resolve_entity stubs
+    ev_override: list[Evidence] | None = None
+    refs = list(resp.get("source_references") or [])
+    if store is not None and refs:
+        from core.structured.schema import build_schema_cards_from_duckdb
+
+        cards_by_tbl = {
+            c.table_name: c
+            for c in build_schema_cards_from_duckdb(store, sqlite_path=paths["sqlite_path"])
+        }
+        built: list[Evidence] = []
+        seen_cits: set[str] = set()
+        for idx, raw_ref in enumerate(refs, start=1):
+            cit = str(raw_ref).strip()
+            if not cit or cit in seen_cits:
+                continue
+            seen_cits.add(cit)
+            row_text = ""
+            if cit.startswith("[SQL:") and cit.endswith("]") and ":" in cit[5:]:
+                tbl_pk = cit[5:-1].strip()
+                tbl, pk_val = tbl_pk.split(":", 1)
+                tbl = tbl.strip()
+                pk_val = pk_val.strip()
+                card = cards_by_tbl.get(tbl)
+                if card and len(card.primary_key) == 1:
+                    pk_col = card.primary_key[0]
+                    try:
+                        q_res = store.execute_read_only(
+                            f'SELECT * FROM "{tbl}" WHERE "{pk_col}" = ? LIMIT 1',
+                            [pk_val],
+                        )
+                        if q_res.rows:
+                            row_text = ", ".join(
+                                f"{k}={v}" for k, v in q_res.rows[0].items() if v is not None
+                            )
+                    except Exception:
+                        row_text = ""
+            if not row_text and data.get("canonical_name"):
+                row_text = f"entity_id={data.get('resolved_entity_id') or name_or_id}, name={data.get('canonical_name')}"
+            if row_text:
+                digest = hashlib.sha1(cit.encode("utf-8")).hexdigest()[:10]
+                built.append(
+                    Evidence(
+                        evidence_id=f"resolve_entity-{idx}-{digest}",
+                        source_type="sql" if cit.startswith("[SQL:") else "entity",
+                        source_id=cit,
+                        source_ref=cit,
+                        locator=cit,
+                        content=row_text,
+                        citation=cit,
+                        score=1.0,
+                        metadata={"tool_name": "resolve_entity", "simulated": False},
+                    )
+                )
+        if built:
+            ev_override = built
+
     return _tool_response_to_result(
         resp,
         tool_name="resolve_entity",
         default_source_type="entity",
+        evidence_override=ev_override,
         data_override=data,
     )
 
@@ -395,7 +719,14 @@ def real_build_timeline(
     for idx, ev in enumerate(events, start=1):
         if not isinstance(ev, dict):
             continue
-        loc = str(ev.get("source_ref") or ev.get("locator") or f"[TIMELINE:{idx}]")
+        loc = str(
+            ev.get("source_locator")
+            or ev.get("source_ref")
+            or ev.get("locator")
+            or ""
+        )
+        if not loc:
+            continue
         summary = str(ev.get("summary") or ev.get("description") or ev)
         digest = hashlib.sha1(f"{idx}:{loc}".encode()).hexdigest()[:10]
         evidence.append(

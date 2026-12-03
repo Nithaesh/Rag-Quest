@@ -54,6 +54,9 @@ async def plan_investigation_step(
     previous_actions: list[str],
     config: InvestigationConfig,
     tool_call_count: int,
+    schema_cards: list[dict[str, Any]] | None = None,
+    source_catalog: list[dict[str, Any]] | None = None,
+    evidence_summary_block: str = "(none yet)",
 ) -> tuple[InvestigationPlan, list[str]]:
     """Plan the next set of non-duplicate, budget-compliant tool calls."""
     warnings: list[str] = []
@@ -82,8 +85,27 @@ async def plan_investigation_step(
     gaps_block = "\n".join(f"- {g}" for g in evidence_gaps) or "(none yet)"
     prev_block = "\n".join(f"- {a}" for a in previous_actions) or "(none)"
 
+    schema_block = (
+        "\n".join(
+            f"- {c.get('table_name') or c.get('table')}: cols="
+            f"{[col.get('name') if isinstance(col, dict) else str(col) for col in c.get('columns', [])]}"
+            for c in (schema_cards or [])
+        )
+        or "(none loaded)"
+    )
+    catalog_block = (
+        "\n".join(
+            f"- {s.get('source_id')} ({s.get('source_type')})"
+            for s in (source_catalog or [])[:25]
+        )
+        or "(none loaded)"
+    )
+
     prompt = PLAN_PROMPT.format(
         tools_block=_format_tools_block(available_summaries),
+        schema_cards_block=schema_block,
+        source_catalog_block=catalog_block,
+        evidence_summary_block=evidence_summary_block,
         hypotheses_block=hyp_block,
         gaps_block=gaps_block,
         previous_actions_block=prev_block,

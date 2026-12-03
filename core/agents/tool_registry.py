@@ -50,6 +50,8 @@ from core.agents.tool_models import (
     ToolOwner,
     ToolResult,
     VerifyClaimsInput,
+    assert_citation_format,
+    repair_citation,
 )
 
 logger = logging.getLogger(__name__)
@@ -60,7 +62,7 @@ def resolve_tool_mode(mode: ToolMode | str | None = None, *, load_env: bool = Tr
     if load_env:
         load_dotenv(override=False)
 
-    raw_mode = mode if mode is not None else os.getenv("TOOL_MODE", "mock")
+    raw_mode = mode if mode is not None else os.getenv("TOOL_MODE", "real")
     normalized = str(raw_mode).strip().lower()
     if normalized not in ("mock", "real"):
         raise ToolModeError(
@@ -135,6 +137,30 @@ def normalize_tool_result(
             tool_name=tool_name,
         )
 
+    valid_evidence: list[Evidence] = []
+    for ev in result.evidence:
+        if assert_citation_format(ev.citation):
+            valid_evidence.append(ev)
+        else:
+            repaired = repair_citation(ev.citation)
+            if repaired is not None:
+                logger.debug(
+                    "Repaired citation format | tool=%s evidence_id=%s old=%r new=%r",
+                    tool_name,
+                    ev.evidence_id,
+                    ev.citation,
+                    repaired,
+                )
+                valid_evidence.append(ev.model_copy(update={"citation": repaired}))
+            else:
+                logger.warning(
+                    "Dropping evidence with invalid citation format | "
+                    "tool=%s evidence_id=%s citation=%r",
+                    tool_name,
+                    ev.evidence_id,
+                    ev.citation,
+                )
+
     merged_meta = dict(result.metadata)
     merged_meta["duration_ms"] = round(duration_ms, 2)
     merged_meta.setdefault("simulated", mode == "mock")
@@ -143,6 +169,7 @@ def normalize_tool_result(
         update={
             "tool_name": tool_name,
             "mode": mode,
+            "evidence": valid_evidence,
             "metadata": merged_meta,
         }
     )
@@ -355,6 +382,17 @@ class ToolRegistry:
             field_name: getattr(validated_model, field_name)
             for field_name in type(validated_model).model_fields
         }
+        try:
+            sig = inspect.signature(fn)
+            has_var_kw = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+            if not has_var_kw:
+                validated_kwargs = {
+                    k: v for k, v in validated_kwargs.items() if k in sig.parameters
+                }
+        except (TypeError, ValueError):
+            pass
         logger.info(
             "Invoking tool | tool=%s mode=%s impl=%s.%s",
             name,

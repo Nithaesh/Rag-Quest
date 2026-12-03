@@ -31,6 +31,7 @@ class LLMCallRecord(BaseModel):
     local_ollama: bool = False
     success: bool = True
     error_type: str | None = None
+    error_detail: str | None = None
 
 
 class LLMAuditTracker:
@@ -38,6 +39,7 @@ class LLMAuditTracker:
 
     def __init__(self) -> None:
         self._calls: list[LLMCallRecord] = []
+        self._exhausted_providers: set[str] = set()
         self._lock = Lock()
 
     def record(self, entry: LLMCallRecord) -> None:
@@ -58,6 +60,26 @@ class LLMAuditTracker:
             entry.success,
             f" error={entry.error_type}" if entry.error_type else "",
         )
+
+    def mark_provider_exhausted(self, key: str, reason: str = "") -> None:
+        """Remember that a provider/model pair is exhausted for this audit scope."""
+        with self._lock:
+            self._exhausted_providers.add(key)
+        logger.warning(
+            "LLM provider marked exhausted for this investigation | key=%s reason=%s",
+            key,
+            reason or "quota exhausted",
+        )
+
+    def is_provider_exhausted(self, key: str) -> bool:
+        """Return True when ``key`` was exhausted earlier in this audit scope."""
+        with self._lock:
+            return key in self._exhausted_providers
+
+    def exhausted_providers(self) -> list[str]:
+        """Return the exhausted provider/model keys for this audit scope."""
+        with self._lock:
+            return sorted(self._exhausted_providers)
 
     @property
     def calls(self) -> list[LLMCallRecord]:
@@ -138,6 +160,7 @@ class LLMAuditTracker:
             "total_tokens": total_in + total_out,
             "total_latency_ms": round(total_lat, 2),
             "used_local_ollama": used_ollama,
+            "exhausted_providers": self.exhausted_providers(),
             "by_provider": dict(by_provider),
             "by_node": dict(by_node),
             "calls": [c.model_dump() for c in calls],

@@ -146,11 +146,15 @@ def run_ingestion(
     started = time.perf_counter()
     resolved_cfg_path = Path(config_path) if config_path is not None else DEFAULT_CONFIG_PATH
     cfg = settings or load_retrieval_settings(resolved_cfg_path)
-    resolved_raw_dir = (
-        Path(raw_dir).resolve()
-        if raw_dir is not None
-        else cfg.resolve_path(cfg.raw_data_dir)
-    )
+    import os
+
+    env_dataset = os.getenv("MWI_DATASET_DIR", "").strip()
+    if raw_dir is not None:
+        resolved_raw_dir = Path(raw_dir).resolve()
+    elif env_dataset and Path(env_dataset).is_dir():
+        resolved_raw_dir = Path(env_dataset).resolve()
+    else:
+        resolved_raw_dir = cfg.resolve_path(cfg.raw_data_dir)
 
     sources = detect_sources(resolved_raw_dir)
     manifest = ManifestStore(settings=cfg)
@@ -385,6 +389,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     print(_format_summary(summary))
+    try:
+        import os
+        import sqlite3
+
+        cfg = load_retrieval_settings(args.config or DEFAULT_CONFIG_PATH)
+        fts_path = cfg.resolve_path(cfg.fts_sqlite_path)
+        if fts_path.is_file():
+            with sqlite3.connect(f"file:{fts_path}?mode=ro", uri=True) as conn:
+                counts = conn.execute(
+                    "SELECT UPPER(source_type), COUNT(*) FROM chunks_fts GROUP BY UPPER(source_type)"
+                ).fetchall()
+            print("FTS5 chunks by source_type:", dict(counts))
+        duck_path = Path(os.getenv("MWI_DUCKDB_PATH") or "data/store/mwi.duckdb")
+        if duck_path.is_file():
+            import duckdb
+
+            with duckdb.connect(str(duck_path), read_only=True) as dconn:
+                tbls = [r[0] for r in dconn.execute("SHOW TABLES").fetchall()]
+            print(f"DuckDB tables ({len(tbls)}): {tbls}")
+    except Exception:
+        pass
     return 1 if summary.failed_files > 0 else 0
 
 

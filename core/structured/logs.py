@@ -526,6 +526,38 @@ def load_log_file(
     return records, summary
 
 
+_NON_LOG_EXTS: frozenset[str] = frozenset(
+    {".db", ".sqlite", ".duckdb", ".pdf", ".docx", ".md", ".txt", ".csv"}
+)
+_EXCLUDED_JSON_NAMES: frozenset[str] = frozenset(
+    {
+        "messages.json",
+        "messages.jsonl",
+        "emails.json",
+        "emails.jsonl",
+        "channels.json",
+        "users.json",
+        "groups.json",
+        "dms.json",
+        "mpims.json",
+        "integration_logs.json",
+    }
+)
+
+
+def is_log_source_file(path: Path) -> bool:
+    """Return True iff ``path`` is a log/audit file (never DBs, docs, or Slack/email JSON)."""
+    if not path.is_file():
+        return False
+    ext = path.suffix.lower()
+    name_low = path.name.lower()
+    if ext in _NON_LOG_EXTS or name_low in _EXCLUDED_JSON_NAMES:
+        return False
+    if ext == ".log":
+        return True
+    return bool(ext in {".json", ".jsonl"} and ("audit" in name_low or "log" in name_low))
+
+
 def load_logs_directory(
     logs_dir: str | Path,
     dataset_root: str | Path | None = None,
@@ -535,7 +567,7 @@ def load_logs_directory(
     if not dir_path.is_dir():
         raise NotADirectoryError(f"Logs directory not found: {dir_path}")
 
-    files = sorted(p for p in dir_path.iterdir() if p.is_file())
+    files = sorted(p for p in dir_path.iterdir() if is_log_source_file(p))
     summaries: dict[str, dict[str, Any]] = {}
     records_by_file: dict[str, list[LogRecord]] = {}
     for fpath in files:

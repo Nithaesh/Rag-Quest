@@ -140,7 +140,7 @@ def _build_text_sections(
         heading = item["heading"]
         heading_level = item["heading_level"]
         heading_path = list(item["heading_path"])
-        locator = item["locator"]
+        locator = item["locator"] or f"s{idx}"
         text = item["text"]
         results.append(
             TextSection(

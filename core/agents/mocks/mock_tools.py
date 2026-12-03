@@ -24,7 +24,7 @@ def mock_search_documents(
                 f"[SIMULATED] Excerpt matching '{query}': Allocated $140,000 to vendor "
                 "Northstar Media under cost center CC-402."
             ),
-            citation="Q3_Marketing_Budget_Draft.pdf#page=2",
+            citation="[DOC: Q3_Marketing_Budget_Draft.pdf#p2]",
             metadata={**_SIMULATED_META, "score": 0.91, "filters": filters or {}},
         ),
         Evidence(
@@ -35,7 +35,7 @@ def mock_search_documents(
                 f"[SIMULATED] Excerpt matching '{query}': Invoices above $50,000 require "
                 "dual sign-off from Finance and Legal."
             ),
-            citation="Vendor_Onboarding_Policy.md#section-3",
+            citation="[DOC: Vendor_Onboarding_Policy.md#s3]",
             metadata={**_SIMULATED_META, "score": 0.84, "filters": filters or {}},
         ),
     ][:k]
@@ -63,7 +63,7 @@ def mock_search_comms(
                 f"[SIMULATED] @alex.chen (Slack #finance-approvals): Matched '{query}' — "
                 "holding Northstar Media PO pending secondary CFO review."
             ),
-            citation="slack:#finance-approvals@2026-11-10T09:15:00Z",
+            citation="[SLACK: SL-MOCK-001]",
             metadata={**_SIMULATED_META, "channel": "#finance-approvals", "filters": filters or {}},
         ),
         Evidence(
@@ -74,7 +74,7 @@ def mock_search_comms(
                 f"[SIMULATED] Subject: Re: {query} — Finance flagged duplicate invoice "
                 "INV-2026-0912 for manual verification."
             ),
-            citation="email:msg-8841@2026-11-11",
+            citation="[EMAIL: EM-MOCK-001]",
             metadata={**_SIMULATED_META, "sender": "audit@example.invalid"},
         ),
     ][:k]
@@ -103,7 +103,7 @@ def mock_get_source_catalog() -> ToolResult:
     )
 
 
-def mock_query_sql(question: str, max_rows: int = 200) -> ToolResult:
+def mock_query_sql(question: str, max_rows: int = 200, use_llm: bool = True) -> ToolResult:
     """Simulated NL-to-SQL execution returning fictional tabular records."""
     rows = [
         {
@@ -127,7 +127,7 @@ def mock_query_sql(question: str, max_rows: int = 200) -> ToolResult:
             source_type="sql",
             source_id="duckdb:invoices",
             content=f"[SIMULATED] Query for '{question}' returned {len(rows)} row(s).",
-            citation=f"sql:{generated_sql}",
+            citation="[SQL: invoices:V-104]",
             metadata={**_SIMULATED_META},
         )
     ]
@@ -150,7 +150,7 @@ def mock_run_validated_sql(sql: str) -> ToolResult:
             source_type="sql",
             source_id="duckdb:validated_query",
             content=f"[SIMULATED] Executed validated SQL ({len(rows)} row returned).",
-            citation=f"sql:{sql}",
+            citation="[SQL: invoices:INV-9001]",
             metadata={**_SIMULATED_META},
         )
     ]
@@ -182,7 +182,7 @@ def mock_search_logs(
             source_type="log",
             source_id="logs:approval-gateway",
             content=logs[0]["message"],
-            citation="logs:approval-gateway@2026-11-10T09:12:04Z",
+            citation="[LOG: approval-gateway.log:14]",
             metadata={**_SIMULATED_META, "filters": filters or {}},
         )
     ]
@@ -209,7 +209,7 @@ def mock_resolve_entity(name_or_id: str) -> ToolResult:
             source_type="entity",
             source_id="entity:ENT-MOCK-001",
             content=f"[SIMULATED] Resolved '{name_or_id}' to {entity['canonical_name']}.",
-            citation="entity_store:ENT-MOCK-001",
+            citation="[SQL: entities:ENT-MOCK-001]",
             metadata={**_SIMULATED_META},
         )
     ]
@@ -247,7 +247,7 @@ def mock_build_timeline(
             source_type="timeline",
             source_id=f"timeline:{','.join(entity_ids)}",
             content=f"[SIMULATED] Constructed {len(events)} timeline events for {entity_ids}.",
-            citation="timeline:simulated",
+            citation="[SLACK: SL-MOCK-002]",
             metadata={**_SIMULATED_META, "start": start, "end": end},
         )
     ]

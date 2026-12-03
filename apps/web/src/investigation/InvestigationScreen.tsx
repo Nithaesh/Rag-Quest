@@ -70,12 +70,17 @@ export function InvestigationScreen() {
     selectedEvidence,
     isStreaming,
     streamError,
+    runStatus,
+    failureGaps,
     resetRun,
+    setRunId,
     appendTraceEvent,
     setReport,
     setSelectedEvidence,
     setStreaming,
     setStreamError,
+    setRunStatus,
+    setFailureGaps,
   } = useInvestigatorStore();
 
   const [highlightedSource, setHighlightedSource] = useState<SourceType | null>(null);
@@ -83,6 +88,7 @@ export function InvestigationScreen() {
   useEffect(() => {
     if (!question.trim()) {
       setStreaming(false);
+      setRunStatus("idle");
       return;
     }
     let cleanup: (() => void) | undefined;
@@ -98,6 +104,7 @@ export function InvestigationScreen() {
           const qaReport: InvestigationReport = {
             title: question,
             summary: answer.answer_markdown,
+            status: "completed",
             hypotheses: [],
             ranked_root_causes: [],
             recommendations: [],
@@ -108,23 +115,47 @@ export function InvestigationScreen() {
             report_markdown: answer.answer_markdown,
           };
           setReport(qaReport);
+          setRunStatus("completed");
           setStreaming(false);
           return;
         }
 
-        const { run_id } = await postInvestigate(question, mock, depth);
+        const { run_id, status } = await postInvestigate(question, mock, depth);
         if (!active) return;
+        setRunId(run_id);
+        setRunStatus(status);
 
         cleanup = streamInvestigation(
           run_id,
           {
             onTrace: (ev) => appendTraceEvent(ev),
+            onStatus: (nextStatus, detail, gaps) => {
+              setRunStatus(nextStatus);
+              if (gaps?.length) setFailureGaps(gaps);
+              if (nextStatus === "failed") {
+                setStreamError(detail || "Investigation failed.");
+                setStreaming(false);
+              }
+            },
             onFinal: (finalReport) => {
               setReport(finalReport);
+              if (finalReport.status === "failed") {
+                setRunStatus("failed");
+                setStreamError(
+                  finalReport.status_detail ||
+                    "Investigation failed to produce a verified conclusion.",
+                );
+                setFailureGaps(finalReport.gaps ?? []);
+                setStreaming(false);
+                return;
+              }
+              setRunStatus("completed");
               setStreaming(false);
             },
-            onError: (msg) => {
+            onError: (msg, gaps) => {
               setStreamError(msg);
+              setFailureGaps(gaps ?? []);
+              setRunStatus("failed");
               setStreaming(false);
             },
           },
@@ -134,6 +165,7 @@ export function InvestigationScreen() {
         if (!active) return;
         const msg = err instanceof Error ? err.message : "Investigation request failed.";
         setStreamError(msg);
+        setRunStatus("failed");
         setStreaming(false);
       }
     })();
@@ -148,10 +180,13 @@ export function InvestigationScreen() {
     depth,
     mock,
     resetRun,
+    setRunId,
     appendTraceEvent,
     setReport,
     setStreaming,
     setStreamError,
+    setRunStatus,
+    setFailureGaps,
   ]);
 
   const nodes = useMemo(() => buildTraceNodes(traceEvents), [traceEvents]);
@@ -176,7 +211,7 @@ export function InvestigationScreen() {
 
       <div className="flex-1 min-w-0">
         {streamError && (
-          <p
+          <div
             role="alert"
             className="mb-6 p-3 text-sm"
             style={{
@@ -186,8 +221,19 @@ export function InvestigationScreen() {
               color: "var(--ink)",
             }}
           >
-            {streamError}
-          </p>
+            <p className="m-0 font-medium">Investigation failed</p>
+            <p className="m-0 mt-1">{streamError}</p>
+            {failureGaps.length > 0 && (
+              <div className="mt-2">
+                <p className="m-0 font-medium">Unresolved evidence gaps</p>
+                <ul className="m-0 mt-1 pl-5 list-disc">
+                  {failureGaps.map((gap) => (
+                    <li key={gap}>{gap}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
         )}
 
         {!question.trim() && (
@@ -212,8 +258,10 @@ export function InvestigationScreen() {
             >
               {question}
             </h1>
-            <p className="text-sm" style={{ color: "var(--muted)" }}>
-              Following evidence thread across sources...
+            <p className="text-sm" role="status" style={{ color: "var(--muted)" }}>
+              {runStatus === "accepted"
+                ? "Investigation accepted. Opening the evidence stream..."
+                : "Investigation running: following the evidence thread across sources..."}
             </p>
           </div>
         )}

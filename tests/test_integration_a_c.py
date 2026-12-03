@@ -207,7 +207,6 @@ def test_round2_investigation_api_and_sse_streaming() -> None:
                     ]
                 }
             ),
-            json.dumps({"evidence_gaps": [], "unresolved_questions": []}),
             json.dumps(
                 {
                     "executive_summary": "Spend spiked in Q3.",
