@@ -55,11 +55,49 @@ export interface DirectAnswerItem {
   evidence_ids: string[];
 }
 
+export interface DirectAnswerSupport {
+  text: string;
+  source_type: SourceType;
+  citations: string[];
+  evidence_ids: string[];
+}
+
 export interface DirectAnswer {
   items: DirectAnswerItem[];
+  headline?: DirectAnswerItem[];
+  supporting?: DirectAnswerSupport[];
+  policy_checks?: string[];
   summary: string;
   confidence: number;
   gaps: string[];
+}
+
+export interface TimelineEvent {
+  ts: string;
+  event: string;
+}
+
+export interface ProviderCheck {
+  configured?: boolean;
+  success?: boolean;
+  provider?: string;
+  model?: string;
+  degraded_local?: boolean;
+  error?: string;
+}
+
+export interface ReportDiagnostics {
+  mode?: string;
+  llm_ready?: boolean;
+  degraded?: boolean;
+  provider?: string;
+  model?: string;
+  last_error?: string;
+  provider_checks?: Record<string, ProviderCheck>;
+  models_used?: Record<string, string[]>;
+  fallbacks?: string[];
+  message?: string;
+  [key: string]: unknown;
 }
 
 export interface InvestigationReport {
@@ -78,7 +116,9 @@ export interface InvestigationReport {
   hypotheses: Hypothesis[];
   ranked_root_causes: unknown[];
   recommendations: unknown[];
-  timeline: unknown[];
+  timeline: TimelineEvent[];
+  policy_checks?: string[];
+  diagnostics?: ReportDiagnostics;
   contradictions: unknown[];
   gaps: string[];
   errors?: string[];

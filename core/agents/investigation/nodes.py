@@ -13,12 +13,11 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import BaseModel, Field, ValidationError
 
 from core.agents.grounding.grounding_engine import GroundingEngine
+from core.agents.investigation.answer_composer import compose_answer
 from core.agents.investigation.citations import (
-    detect_rule_vs_comms_contradictions,
     normalize_citation_list,
     normalize_citations,
     sanitize_short_explanation,
-    select_policy_rule_and_violation,
     strip_system_status_lines,
 )
 from core.agents.investigation.config import InvestigationConfig, load_investigation_config
@@ -35,6 +34,7 @@ from core.agents.investigation.helpers import (
 from core.agents.investigation.models import (
     DirectAnswer,
     DirectAnswerItem,
+    DirectAnswerSupport,
     Hypothesis,
     HypothesisStatus,
     InvestigationFinding,
@@ -60,7 +60,7 @@ from core.agents.investigation.prompts import (
 )
 from core.agents.investigation.routing import evaluate_stopping_decision
 from core.agents.investigation.state import InvestigationState
-from core.agents.preflight import check_readiness, is_small_local_model
+from core.agents.preflight import check_llm_health, check_readiness, is_small_local_model
 from core.agents.tool_errors import ToolError
 from core.agents.tool_registry import ToolRegistry
 from core.llm.audit import get_current_audit_tracker, llm_node_context
@@ -97,6 +97,28 @@ class _GapsOutput(BaseModel):
     unresolved_questions: list[str] = Field(default_factory=list)
 
 
+class _AnswerHeadline(BaseModel):
+    label: str = ""
+    text: str = ""
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class _AnswerSupport(BaseModel):
+    text: str = ""
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class _AnswerOutput(BaseModel):
+    """Reference-based answer shape; legacy ``items`` remains accepted."""
+
+    headline: list[_AnswerHeadline] = Field(default_factory=list)
+    supporting: list[_AnswerSupport] = Field(default_factory=list)
+    items: list[DirectAnswerItem] = Field(default_factory=list)
+    summary: str = ""
+    confidence: float = 0.0
+    gaps: list[str] = Field(default_factory=list)
+
+
 class _ConclusionOutput(BaseModel):
     executive_summary: str = Field(..., min_length=1)
     proposed_conclusion: str = Field(..., min_length=1)
@@ -115,6 +137,37 @@ def _format_evidence_map(
         max_items=max_items,
         max_chars_per_item=max_chars_per_item,
     )
+
+
+def _summarize_tool_data(tool_name: str, data: Any) -> dict[str, Any]:
+    """Keep compact, reusable facts from a tool result without bloating state."""
+    if not isinstance(data, dict):
+        return {}
+    summary: dict[str, Any] = {}
+    for key in ("total_matched", "count", "total", "record_count"):
+        value = data.get(key)
+        if isinstance(value, (int, float, str)) and value not in ("", None):
+            summary[key] = value
+    records = data.get("records")
+    if isinstance(records, list):
+        summary["record_count"] = len(records)
+        if tool_name == "search_logs":
+            compact: list[dict[str, Any]] = []
+            for rec in records[:200]:
+                if not isinstance(rec, dict):
+                    continue
+                fields = rec.get("fields") if isinstance(rec.get("fields"), dict) else {}
+                compact.append(
+                    {
+                        "locator": rec.get("physical_line_locator") or rec.get("locator") or "",
+                        "source_file": rec.get("source_file") or "",
+                        "line": rec.get("physical_line_start") or rec.get("line_number"),
+                        "timestamp": rec.get("timestamp_utc") or rec.get("timestamp_raw"),
+                        "fields": fields,
+                    }
+                )
+            summary["log_records"] = compact
+    return summary
 
 
 def _provider_failure_update(
@@ -162,9 +215,9 @@ def _verify_verbatim_quote(
             for ev in evidence_by_id.values()
             if isinstance(ev, dict) and str(ev.get("source_type") or "").upper() == "DOC"
         ]
-    corpus = re.sub(r"\s+", " ", " ".join(corpus_parts)).lower()
+    corpus = re.sub(r"\s+", " ", " ".join(corpus_parts).replace("\u00a0", " ")).strip(" .,:;!?").lower()
     for quote in quotes:
-        q_norm = re.sub(r"\s+", " ", quote).strip().lower()
+        q_norm = re.sub(r"\s+", " ", quote.replace("\u00a0", " ")).strip(" .,:;!?").lower()
         if q_norm and q_norm not in corpus:
             return (
                 False,
@@ -190,14 +243,16 @@ def _filter_citations_for_item(
         norm = num.replace(",", "").rstrip("0").rstrip(".")
         if len(norm) >= 3:
             tokens.add(norm)
-    # Key status/field/name words
+    # Key status/field/name words, excluding ordinary sentence glue.
+    glue = {
+        "received", "payout", "approved", "gross", "platform", "amount",
+        "despite", "having", "status", "with", "from", "that", "this",
+        "what", "when", "where", "which", "lead", "were", "was", "the",
+        "and", "for", "per", "into", "over", "under", "after", "before",
+    }
     for word in re.findall(r"\b[A-Za-z_]{4,}\b", text):
         low = word.lower()
-        if low not in {
-            "received", "payout", "approved", "gross", "platform", "amount",
-            "despite", "having", "status", "with", "from", "that", "this",
-            "what", "when", "where", "which", "batch", "rush", "lead",
-        }:
+        if low not in glue:
             tokens.add(low)
     if not tokens:
         return citations
@@ -253,7 +308,7 @@ def _compute_derived_sql_items(
     seen_amounts: set[tuple[Decimal, Decimal, Decimal]] = set()
     ordered = sorted(
         pinned_records,
-        key=lambda ev: (0 if ": payouts:" in str(ev.get("citation") or "") else 1),
+        key=lambda ev: -float(ev.get("score") or 0.0),
     )
     for ev in ordered:
         if str(ev.get("source_type") or "").upper() != "SQL":
@@ -327,6 +382,7 @@ class InvestigationNodeSuite:
         self._injected_reasoning_llm = reasoning_llm is not None
         self._grounding_llm = grounding_llm
         self._default_config = config or load_investigation_config()
+        self._llm_health: dict[str, Any] = {}
 
     def _get_fast_llm(self) -> BaseChatModel:
         if self._fast_llm is None:
@@ -357,6 +413,22 @@ class InvestigationNodeSuite:
         inv_id = state.get("investigation_id") or f"inv-{uuid4().hex[:12]}"
         logger.info("Investigation initialized | id=%s mode=%s", inv_id, self.registry.mode)
         readiness = check_readiness(tool_mode=self.registry.mode, load_env=False)
+        if self.registry.mode == "real" and not self._injected_reasoning_llm:
+            try:
+                llm_ready, degraded, roles, message = await check_llm_health()
+                self._llm_health = {
+                    "ready": llm_ready,
+                    "degraded": degraded,
+                    "roles": roles,
+                    "message": message,
+                }
+            except Exception as exc:  # preflight must never block an investigation
+                self._llm_health = {
+                    "ready": False,
+                    "degraded": False,
+                    "roles": {},
+                    "message": f"{type(exc).__name__}: {str(exc)[:220]}",
+                }
         return {
             "investigation_id": inv_id,
             "config": cfg.model_dump(),
@@ -384,6 +456,7 @@ class InvestigationNodeSuite:
             "direct_answer": {},
             "tool_mode": self.registry.mode,
             "data_ready": readiness.data_ready,
+            "llm_health": self._llm_health,
             "proposed_conclusion": "",
             "executive_summary": "",
             "grounding_result": {},
@@ -755,6 +828,7 @@ class InvestigationNodeSuite:
                     "error": result.error,
                     "evidence_by_type": counts_by_st,
                     "data_preview": json.dumps(result.data, default=str)[:1200],
+                    "data_summary": _summarize_tool_data(result.tool_name, result.data),
                     "evidence_ids": [ev.evidence_id for ev in result.evidence],
                 }
             )
@@ -819,6 +893,34 @@ class InvestigationNodeSuite:
                 new_pivots = [
                     (t, c, e, "discovered") for t, c, e in raw_disc if e not in pivoted_ids
                 ]
+            has_logs = any(
+                str(ev.get("source_type") or "").upper() == "LOG"
+                for ev in book.export_evidence_map().values()
+            )
+            if (not new_pivots or not has_logs) and self.registry.has_tool("search_logs"):
+                # Generic fallback: pivot on resource slugs (e.g. bucket/service names) and IPv4s in comms/docs.
+                slug_candidates: list[str] = []
+                for ev in book.export_evidence_map().values():
+                    if str(ev.get("source_type") or "").upper() not in {"EMAIL", "SLACK", "DOC"}:
+                        continue
+                    txt = str(ev.get("content") or "")
+                    for tok in re.findall(r"\b[a-z][a-z0-9]+(?:-[a-z0-9]+){2,}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b", txt):
+                        if tok not in pivoted_ids and tok not in slug_candidates and len(tok) >= 8:
+                            slug_candidates.append(tok)
+                for tok in slug_candidates[:3]:
+                    if tool_call_count >= cfg.max_tool_calls:
+                        break
+                    sig = action_signature("search_logs", {"query": tok, "limit": 20})
+                    if sig in previous_actions:
+                        continue
+                    previous_actions.append(sig)
+                    pivoted_ids.append(tok)
+                    tool_call_count += 1
+                    res = await self.registry.aexecute("search_logs", {"query": tok, "limit": 20}, raise_on_error=False)
+                    tool_results.append({"tool_name": "search_logs", "args": {"query": tok, "limit": 20}, "result": res.data if res.success else res.error})
+                    if res.success:
+                        for ev_item in res.evidence:
+                            book.add(ev_item.model_dump(mode="json"), pivot_ids=set(pivoted_ids))
             if not new_pivots or tool_call_count >= cfg.max_tool_calls:
                 break
 
@@ -838,14 +940,12 @@ class InvestigationNodeSuite:
                     ("resolve_entity", {"name_or_id": entity_id}),
                     ("search_logs", {"query": entity_id, "limit": 20}),
                 ]
-                if tbl == "payouts" and col == "payout_id":
+                if tbl and col:
                     pivot_calls.append(
                         (
                             "query_sql",
                             {
-                                "question": (
-                                    f"Show payouts, creators, and employees approver details for {entity_id}"
-                                ),
+                                "question": f"Show rows related to {entity_id}",
                                 "max_rows": 10,
                                 "use_llm": False,
                             },
@@ -878,8 +978,8 @@ class InvestigationNodeSuite:
                                 pivoted_ids.append(alias_val)
                                 for extra_tool, extra_args in (
                                     ("search_comms", {"query": alias_val, "k": 8}),
-                                    ("search_logs", {"query": alias_val, "limit": 10}),
-                                    ("search_documents", {"query": f"{alias_val} kyc_status onboarding", "k": 4}),
+                                    ("search_logs", {"query": alias_val, "limit": 50}),
+                                    ("search_documents", {"query": f"{alias_val} {state.get('question', '')[:80]}", "k": 4}),
                                 ):
                                     if tool_call_count >= cfg.max_tool_calls:
                                         break
@@ -916,6 +1016,7 @@ class InvestigationNodeSuite:
                             "error": res.error,
                             "evidence_by_type": counts_by_st,
                             "data_preview": json.dumps(res.data, default=str)[:1200],
+                            "data_summary": _summarize_tool_data(res.tool_name, res.data),
                             "evidence_ids": [ev.evidence_id for ev in res.evidence],
                         }
                     )
@@ -937,7 +1038,7 @@ class InvestigationNodeSuite:
                 else:
                     consecutive_empty = 0
 
-        # Resolve people (email addresses in primary EMAIL/SLACK items) to employees table
+        # Resolve people (email addresses in primary EMAIL/SLACK items) to person rows.
         if primary_entities and self.registry.has_tool("resolve_entity"):
             prim_set_u = {p.upper() for p in primary_entities}
             email_addrs: list[str] = []
@@ -1267,7 +1368,7 @@ class InvestigationNodeSuite:
     ) -> list[str]:
         """Find canonical citations whose evidence content supports ``value``."""
         text = f"{label} {value}".lower()
-        ent_tokens = [t.lower() for t in re.findall(r"\b(?:CR|PAY|EMP|EM|SL|INC|OVR|STR)-\d+\b", f"{label} {value}")]
+        ent_tokens = [t.lower() for t in re.findall(r"\b[A-Z]{2,6}-\d{2,}(?:-\d{2,})?\b", f"{label} {value}")]
         num_tokens = [
             n.replace(",", "").rstrip("0").rstrip(".")
             for n in re.findall(r"\b\d[\d,]*(?:\.\d+)?\b", text)
@@ -1293,6 +1394,260 @@ class InvestigationNodeSuite:
                 out.append(cit)
         return out
 
+    async def _enrich_people_evidence(
+        self,
+        evidence_by_id: dict[str, dict[str, Any]],
+        state: InvestigationState,
+    ) -> dict[str, dict[str, Any]]:
+        """Resolve people named in comms to SQL employee rows, without table hardcoding."""
+        if self.registry.mode != "real" or not self.registry.has_tool("resolve_entity"):
+            return evidence_by_id
+        comms_blob = " ".join(
+            str(ev.get("content") or "")
+            for ev in evidence_by_id.values()
+            if str(ev.get("source_type") or "").upper() in {"EMAIL", "SLACK"}
+        )
+        if not comms_blob:
+            return evidence_by_id
+        existing_ids: set[str] = set()
+        existing_emails: set[str] = set()
+        for ev in evidence_by_id.values():
+            if str(ev.get("source_type") or "").upper() != "SQL":
+                continue
+            blob = str(ev.get("content") or "").lower()
+            existing_ids.update(re.findall(r"emp-\d+", blob))
+            existing_emails.update(re.findall(r"[\w.+-]+@[\w.-]+\.[a-z]{2,}", blob))
+        candidates: list[str] = []
+        for emp_id in re.findall(r"\bEMP-\d+\b", comms_blob):
+            if emp_id.lower() not in existing_ids and emp_id not in candidates:
+                candidates.append(emp_id)
+        for email in re.findall(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", comms_blob):
+            if email.lower() not in existing_emails and email not in candidates:
+                candidates.append(email)
+        for token in candidates[:8]:
+            try:
+                result = await self.registry.aexecute(
+                    "resolve_entity", {"name_or_id": token}, raise_on_error=False
+                )
+            except Exception:
+                continue
+            if not result.success:
+                continue
+            added = False
+            for ev in result.evidence or []:
+                payload = ev.model_dump() if hasattr(ev, "model_dump") else dict(ev)
+                if str(payload.get("source_type") or "").upper() != "SQL":
+                    continue
+                content = str(payload.get("content") or "").strip()
+                citation = str(payload.get("citation") or "").strip()
+                if not content or content.lower().startswith("grounded record from") or not citation:
+                    continue
+                eid = str(payload.get("evidence_id") or f"resolved-{uuid4().hex[:10]}")
+                payload["evidence_id"] = eid
+                payload.setdefault("score", 1.0)
+                evidence_by_id[eid] = payload
+                added = True
+            if added:
+                continue
+            data = result.data if isinstance(result.data, dict) else {}
+            attrs = data.get("canonical_attributes") or {}
+            refs = data.get("source_references") or []
+            sql_ref = next((str(r) for r in refs if str(r).startswith("[SQL:")), "")
+            if isinstance(attrs, dict) and attrs and sql_ref:
+                content = ", ".join(f"{k}={v}" for k, v in attrs.items() if v not in (None, ""))
+                eid = f"resolved-{uuid4().hex[:10]}"
+                evidence_by_id[eid] = {
+                    "evidence_id": eid,
+                    "source_type": "SQL",
+                    "source_id": sql_ref,
+                    "source_ref": sql_ref,
+                    "locator": sql_ref,
+                    "citation": sql_ref,
+                    "content": content,
+                    "score": 1.0,
+                    "metadata": {"tool_name": "resolve_entity", "enriched": True},
+                }
+        return evidence_by_id
+
+    @staticmethod
+    def _reference_evidence_block(
+        evidence_by_id: dict[str, dict[str, Any]],
+        *,
+        question: str = "",
+        pinned_ids: list[str] | None = None,
+        max_items: int = 30,
+    ) -> tuple[str, dict[str, str]]:
+        """Build short E1..En references and a prompt-ready evidence block."""
+        pinned = set(pinned_ids or [])
+        q_terms = {t for t in re.findall(r"[a-z][a-z0-9_]{2,}", (question or "").lower())}
+        scored: list[tuple[float, dict[str, Any]]] = []
+        for eid, ev in evidence_by_id.items():
+            content = str(ev.get("content") or "").strip()
+            citation = str(ev.get("citation") or "").strip()
+            if not content or not citation:
+                continue
+            low = content.lower()
+            if low.startswith("grounded record from") or content == citation:
+                continue
+            score = float(ev.get("score") or 0.0)
+            score += 0.05 * sum(1 for t in q_terms if t in low)
+            if eid in pinned:
+                score += 2.0
+            scored.append((score, ev))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        # Keep source diversity so policy, SQL, email, Slack, and logs all reach the model.
+        selected: list[dict[str, Any]] = []
+        per_source: dict[str, int] = {}
+        for _, ev in scored:
+            st = str(ev.get("source_type") or "").upper()
+            limit = 10 if st == "SQL" else 6
+            if per_source.get(st, 0) >= limit:
+                continue
+            per_source[st] = per_source.get(st, 0) + 1
+            selected.append(ev)
+            if len(selected) >= max_items:
+                break
+        ref_map: dict[str, str] = {}
+        lines: list[str] = []
+        for idx, ev in enumerate(selected, start=1):
+            ref = f"E{idx}"
+            eid = str(ev.get("evidence_id") or f"prompt-{idx}")
+            ref_map[ref] = eid
+            content = re.sub(r"\s+", " ", str(ev.get("content") or ""))[:520]
+            lines.append(f"[{ref}] {ev.get('citation')}\n{content}")
+        return "\n\n".join(lines), ref_map
+
+    def _render_reference_claim(
+        self,
+        *,
+        text: str,
+        refs: list[str],
+        ref_map: dict[str, str],
+        evidence_by_id: dict[str, dict[str, Any]],
+        label: str,
+        source_type: str = "",
+    ) -> DirectAnswerItem | DirectAnswerSupport | None:
+        clean = re.sub(r"\[(?:DOC|SQL|LOG|EMAIL|SLACK):[^\]]+\]", "", text or "").strip()
+        clean = re.sub(r"\s+", " ", clean).strip(" ;")
+        clean = re.sub(r"(\u20b9[\d,]+)\.0\b", r"\1", clean)
+        if not clean or clean.lower().startswith("grounded record from"):
+            return None
+        sentences = re.split(r"(?<=[.!?])\s+", clean)
+        clean = sentences[0].strip() if sentences else clean
+        if not clean:
+            return None
+        evidence_ids: list[str] = []
+        citations: list[str] = []
+        for ref in refs:
+            eid = ref_map.get(str(ref).strip())
+            ev = evidence_by_id.get(eid or "")
+            if not isinstance(ev, dict):
+                continue
+            cit = str(ev.get("citation") or "").strip()
+            if not cit:
+                continue
+            evidence_ids.append(str(eid))
+            if cit not in citations:
+                citations.append(cit)
+        if not evidence_ids:
+            return None
+        ok_quote, _ = _verify_verbatim_quote(clean, evidence_ids, evidence_by_id)
+        if not ok_quote:
+            return None
+        if not self._claim_tokens_grounded(clean, evidence_ids, evidence_by_id):
+            return None
+        rendered = f"{clean} {' '.join(citations)}".strip()
+        if isinstance(label, str) and label and not source_type:
+            return DirectAnswerItem(
+                label=label,
+                value=rendered,
+                citations=citations,
+                evidence_ids=evidence_ids,
+            )
+        return DirectAnswerSupport(
+            text=rendered,
+            source_type=source_type or "DOC",
+            citations=citations,
+            evidence_ids=evidence_ids,
+        )
+
+    @staticmethod
+    def _claim_tokens_grounded(
+        text: str,
+        evidence_ids: list[str],
+        evidence_by_id: dict[str, dict[str, Any]],
+    ) -> bool:
+        corpus = " ".join(
+            str((evidence_by_id.get(eid) or {}).get("content") or "")
+            for eid in evidence_ids
+        )
+        if not corpus:
+            return False
+        norm = re.sub(r"[,\s]+", "", corpus.lower())
+        for token in re.findall(r"\b[A-Z]{2,6}-\d{2,}(?:-\d{2,})?\b", text):
+            if token.lower() not in corpus.lower():
+                return False
+        for amount in re.findall(r"(?:\u20b9|INR|\$)\s*([0-9][0-9,]*(?:\.\d+)?)", text, re.I):
+            digits = amount.replace(",", "").split(".")[0]
+            if digits and digits not in norm:
+                return False
+        return True
+
+    @staticmethod
+    def _ensure_citations_in_evidence(
+        evidence_by_id: dict[str, dict[str, Any]],
+        answer: DirectAnswer,
+        tool_results: list[dict[str, Any]] | None,
+    ) -> dict[str, dict[str, Any]]:
+        """Materialise tool-summary log records that the answer cites but the book dropped."""
+        cited: set[str] = set()
+        for item in [*answer.items, *answer.headline]:
+            cited.update(str(c).strip() for c in item.citations if str(c).strip())
+        for sup in answer.supporting:
+            cited.update(str(c).strip() for c in sup.citations if str(c).strip())
+        present = {str(ev.get("citation") or "").strip() for ev in evidence_by_id.values()}
+        missing = cited - present
+        if not missing:
+            return evidence_by_id
+        for result in tool_results or []:
+            summary = result.get("data_summary") if isinstance(result, dict) else None
+            if not isinstance(summary, dict):
+                continue
+            for rec in summary.get("log_records") or []:
+                if not isinstance(rec, dict):
+                    continue
+                locator = str(rec.get("locator") or "").strip()
+                if locator not in missing:
+                    continue
+                fields = rec.get("fields") if isinstance(rec.get("fields"), dict) else {}
+                content = ", ".join(
+                    f"{k}={v}" for k, v in fields.items() if v not in (None, "")
+                ) or str(rec.get("content") or "")
+                if not content:
+                    continue
+                eid = f"log-summary-{uuid4().hex[:10]}"
+                evidence_by_id[eid] = {
+                    "evidence_id": eid,
+                    "source_type": "LOG",
+                    "source_id": locator,
+                    "source_ref": locator,
+                    "locator": locator,
+                    "citation": locator,
+                    "content": content,
+                    "timestamp": rec.get("timestamp"),
+                    "score": 0.9,
+                    "metadata": {
+                        "tool_name": "search_logs",
+                        "fields": fields,
+                        "source_file": rec.get("source_file"),
+                        "line": rec.get("line"),
+                    },
+                }
+                missing.discard(locator)
+                if not missing:
+                    return evidence_by_id
+        return evidence_by_id
+
     @staticmethod
     def _build_structured_direct_answer(
         pinned_records: list[dict[str, Any]],
@@ -1303,222 +1658,27 @@ class InvestigationNodeSuite:
         existing_items: list[DirectAnswerItem] | None = None,
         extra_gaps: list[str] | None = None,
         degraded_local: bool = False,
+        tool_results: list[dict[str, Any]] | None = None,
     ) -> tuple[DirectAnswer, list[str]]:
-        """Assemble ordered, claim-specific DirectAnswer items and detect rule/comms contradictions."""
-        prim_set = {p.upper() for p in primary_entities if p}
-
-        def _parse_kv(ev: dict[str, Any]) -> dict[str, str]:
-            kv: dict[str, str] = {}
-            for part in str(ev.get("content") or "").split(", "):
-                if "=" in part:
-                    k, v = part.split("=", 1)
-                    kv[k.strip()] = v.strip()
-            return kv
-
-        def _is_primary(ev: dict[str, Any]) -> bool:
-            if not prim_set:
-                return True
-            blob = f"{ev.get('citation', '')} {ev.get('content', '')}".upper()
-            return any(p in blob for p in prim_set)
-
-        primary_sql = [ev for ev in pinned_records if _is_primary(ev)] or pinned_records
-        creators_ev = next((ev for ev in primary_sql if ": creators:" in str(ev.get("citation") or "")), None)
-        payouts_ev = next((ev for ev in primary_sql if ": payouts:" in str(ev.get("citation") or "")), None)
-        employees_ev = next((ev for ev in primary_sql if ": employees:" in str(ev.get("citation") or "")), None)
-
-        ordered_items: list[DirectAnswerItem] = []
-        gaps: list[str] = list(extra_gaps or [])
-
-        # 1. Creator
-        if creators_ev:
-            kv = _parse_kv(creators_ev)
-            ccit = str(creators_ev["citation"]).strip()
-            ceid = str(creators_ev.get("evidence_id") or "")
-            handle = kv.get("handle") or kv.get("name") or ""
-            cid = kv.get("creator_id") or ""
-            tier = kv.get("tier") or ""
-            kyc = kv.get("kyc_status") or ""
-            hrs = kv.get("watch_hours_q3") or ""
-            parts = [p for p in [f"{handle} ({cid})" if handle and cid else (handle or cid), f"tier={tier}" if tier else "", f"kyc_status={kyc}" if kyc else "", f"watch_hours_q3={hrs}" if hrs else ""] if p]
-            ordered_items.append(
-                DirectAnswerItem(
-                    label="Creator",
-                    value=", ".join(parts) or str(creators_ev.get("content") or "")[:240],
-                    citations=[ccit],
-                    evidence_ids=[ceid] if ceid else [],
-                )
-            )
-
-        # 2. Amount (merged with Decimal fee/net computation)
-        if payouts_ev:
-            kv = _parse_kv(payouts_ev)
-            pcit = str(payouts_ev["citation"]).strip()
-            peid = str(payouts_ev.get("evidence_id") or "")
-            pid = kv.get("payout_id") or ""
-            paid_at = kv.get("paid_at") or ""
-            st = kv.get("status") or ""
-            derived = _compute_derived_sql_items([payouts_ev], primary_entities=prim_set or None)
-            amt_str = derived[0].value if derived else ""
-            if not amt_str:
-                net_v = kv.get("net_inr") or kv.get("net") or ""
-                gross_v = kv.get("gross_inr") or kv.get("gross") or ""
-                amt_str = f"Net {format_inr(net_v)} (Gross {format_inr(gross_v)})" if net_v else str(payouts_ev.get("content") or "")
-            extra = ", ".join(p for p in [pid, f"status={st}" if st else "", f"paid_at={paid_at}" if paid_at else ""] if p)
-            ordered_items.append(
-                DirectAnswerItem(
-                    label="Amount",
-                    value=f"{amt_str} ({extra})" if extra else amt_str,
-                    citations=[pcit],
-                    evidence_ids=[peid] if peid else [],
-                )
-            )
-
-        # 3. Approver
-        if employees_ev or (payouts_ev and _parse_kv(payouts_ev).get("approved_by")):
-            cits: list[str] = []
-            eids: list[str] = []
-            emp_kv = _parse_kv(employees_ev) if employees_ev else {}
-            pay_kv = _parse_kv(payouts_ev) if payouts_ev else {}
-            if payouts_ev and payouts_ev.get("citation"):
-                cits.append(str(payouts_ev["citation"]).strip())
-                if payouts_ev.get("evidence_id"):
-                    eids.append(str(payouts_ev["evidence_id"]))
-            if employees_ev and employees_ev.get("citation"):
-                ecit = str(employees_ev["citation"]).strip()
-                if ecit not in cits:
-                    cits.append(ecit)
-                if employees_ev.get("evidence_id"):
-                    eids.append(str(employees_ev["evidence_id"]))
-            emp_id = emp_kv.get("emp_id") or pay_kv.get("approved_by") or ""
-            emp_name = emp_kv.get("name") or emp_kv.get("approver_name") or ""
-            emp_role = emp_kv.get("role") or emp_kv.get("approver_role") or ""
-            app_val = ", ".join(p for p in [f"{emp_name} ({emp_id})" if emp_name and emp_id else (emp_name or emp_id), emp_role] if p)
-            ordered_items.append(
-                DirectAnswerItem(
-                    label="Approver",
-                    value=app_val,
-                    citations=cits,
-                    evidence_ids=eids,
-                )
-            )
-
-        # 4 & 5. Rule versus record + Violation finding
-        doc_items = [
-            ev for ev in evidence_by_id.values()
-            if str(ev.get("source_type") or "").upper() == "DOC" and ev.get("citation") and ev.get("content")
-        ]
-        rule_res = select_policy_rule_and_violation(doc_items, primary_sql, question)
-        contradictions: list[str] = []
-        if rule_res:
-            rcits = [c for c in [rule_res["doc_citation"], rule_res["sql_citation"]] if c]
-            reids = [e for e in [rule_res["doc_evidence_id"], rule_res["sql_evidence_id"]] if e]
-            ordered_items.append(
-                DirectAnswerItem(
-                    label="Rule versus record",
-                    value=f'Rule: "{rule_res["rule_sentence"]}" {rule_res["doc_citation"]} versus Record: {rule_res["record_summary"]} {rule_res["sql_citation"]}',
-                    citations=rcits,
-                    evidence_ids=reids,
-                )
-            )
-            if rule_res.get("violation_text"):
-                ordered_items.append(
-                    DirectAnswerItem(
-                        label="Violation finding",
-                        value=rule_res["violation_text"],
-                        citations=rcits,
-                        evidence_ids=reids,
-                    )
-                )
-
-        # 6 & 7. Requester and reason + Corroboration (from primary-scoped EMAIL/SLACK)
-        comms_primary = [
-            ev for ev in evidence_by_id.values()
-            if str(ev.get("source_type") or "").upper() in {"EMAIL", "SLACK"}
-            and ev.get("citation")
-            and ev.get("content")
-            and _is_primary(ev)
-        ]
-        if rule_res:
-            contradictions = detect_rule_vs_comms_contradictions(
-                rule_res["rule_sentence"], rule_res["doc_citation"], comms_primary
-            )
-
-        req_hits = [
-            ev for ev in comms_primary
-            if any(w in str(ev.get("content") or "").lower() for w in ("exception", "request", "blurry", "pan", "ocr", "rush", "pending"))
-        ]
-        if req_hits:
-            top_req = req_hits[:2]
-            req_blob = " ".join(str(ev.get("content") or "") for ev in top_req).lower()
-            req_cits = [str(ev["citation"]).strip() for ev in top_req]
-            req_eids = [str(ev["evidence_id"]) for ev in top_req if ev.get("evidence_id")]
-            req_prefix = ""
-            approver_cit = employees_ev.get("citation") if employees_ev else ""
-            for ev in evidence_by_id.values():
-                ecit = str(ev.get("citation") or "").strip()
-                if ": employees:" not in ecit or ecit == approver_cit:
-                    continue
-                ekv = _parse_kv(ev)
-                e_email = (ekv.get("email") or "").lower()
-                e_name = (ekv.get("name") or "").lower()
-                e_id = ekv.get("emp_id") or ecit.rstrip("]").split(":")[-1]
-                if (e_email and e_email in req_blob) or (e_name and e_name in req_blob):
-                    req_prefix = f"Requester: {ekv.get('name', e_id)} ({e_id}, {ekv.get('role', '')}) — "
-                    if ecit not in req_cits:
-                        req_cits.append(ecit)
-                    if ev.get("evidence_id"):
-                        req_eids.append(str(ev["evidence_id"]))
-                    break
-            ordered_items.append(
-                DirectAnswerItem(
-                    label="Requester and reason",
-                    value=req_prefix + " | ".join(str(ev.get("content") or "")[:320].strip() for ev in top_req),
-                    citations=req_cits,
-                    evidence_ids=req_eids,
-                )
-            )
-        else:
-            gaps.append("No exception-requester email or Slack reason found in retrieved evidence.")
-
-        corr_hits = [ev for ev in comms_primary if ev not in req_hits[:2]][:2]
-        if corr_hits:
-            ordered_items.append(
-                DirectAnswerItem(
-                    label="Corroboration",
-                    value=" | ".join(str(ev.get("content") or "")[:320].strip() for ev in corr_hits),
-                    citations=[str(ev["citation"]).strip() for ev in corr_hits],
-                    evidence_ids=[str(ev["evidence_id"]) for ev in corr_hits if ev.get("evidence_id")],
-                )
-            )
-
-        # If non-creator/payout question (e.g., incidents/DMCA/fraud), keep LLM's repaired items
-        if not (creators_ev or payouts_ev) and existing_items:
-            ordered_items = list(existing_items) + [
-                it for it in ordered_items if it.label in {"Rule versus record", "Violation finding"}
-            ]
-
-        present_types = {str(ev.get("source_type") or "").upper() for ev in evidence_by_id.values()}
-        missing_types = [
-            req_type for req_type in ("SQL", "DOC", "EMAIL", "SLACK", "LOG") if req_type not in present_types
-        ]
-        for req_type in missing_types:
-            gaps.append(f"No {req_type} evidence retrieved for this investigation.")
-
-        dedup_gaps = list(dict.fromkeys(gaps))
-        summary_parts = [f"{it.label}: {it.value} {' '.join(it.citations)}" for it in ordered_items[:4]]
-        summary_txt = " ".join(summary_parts)[:600] if summary_parts else "No verified answer items could be constructed."
-        confidence = _compute_direct_answer_confidence(
-            ordered_items, evidence_by_id, dedup_gaps, missing_types, degraded_local
+        """Compose a readable answer deterministically from grounded evidence."""
+        da, _policy, _timeline, _coverage = compose_answer(
+            question=question,
+            evidence_by_id=evidence_by_id,
+            primary_entities=primary_entities,
+            tool_results=tool_results,
         )
-        return (
-            DirectAnswer(
-                items=ordered_items,
-                summary=summary_txt,
-                confidence=confidence,
-                gaps=dedup_gaps,
-            ),
-            contradictions,
-        )
+        if extra_gaps:
+            da.gaps = list(dict.fromkeys([*da.gaps, *extra_gaps]))
+        if existing_items:
+            # Keep any model item that the deterministic composer did not already cover,
+            # but never let it replace the code-rendered headline.
+            known = {item.label.lower() for item in da.headline}
+            for item in existing_items:
+                if item.label.lower() not in known and item.value.strip():
+                    da.items.append(item)
+                    if len(da.items) >= 6:
+                        break
+        return da, []
 
     @staticmethod
     def _build_extractive_direct_answer(
@@ -1528,27 +1688,27 @@ class InvestigationNodeSuite:
         reason: str,
         primary_entities: list[str] | None = None,
         question: str = "",
+        tool_results: list[dict[str, Any]] | None = None,
     ) -> DirectAnswer:
-        """Build a deterministic extractive DirectAnswer from pinned SQL rows + cross-source records."""
+        """Build a deterministic extractive DirectAnswer from grounded records."""
         da, _ = InvestigationNodeSuite._build_structured_direct_answer(
             pinned_records,
             evidence_by_id,
             primary_entities=primary_entities or [],
             question=question,
             extra_gaps=[],
+            tool_results=tool_results,
         )
         return da
 
     async def answer_question(self, state: InvestigationState) -> dict[str, Any]:
-        """Node 9b: Produce a structured DirectAnswer with retry + extractive fallback."""
-        evidence_by_id = state.get("evidence_by_id") or {}
-        pinned_ids = set(state.get("pinned_evidence_ids") or [])
-        pinned_records = [
-            evidence_by_id[eid] for eid in pinned_ids if eid in evidence_by_id
-        ] or [
-            ev for ev in evidence_by_id.values() if str(ev.get("source_type") or "").upper() == "SQL"
-        ]
+        """Node 9b: Produce a reference-grounded DirectAnswer with deterministic fallback."""
+        evidence_by_id = dict(state.get("evidence_by_id") or {})
+        tool_results = list(state.get("tool_results") or [])
+        question_text = str(state.get("question") or "")
+        primary_entities = list(state.get("primary_entities") or [])
 
+        evidence_by_id = await self._enrich_people_evidence(evidence_by_id, state)
         if not evidence_by_id:
             return {
                 "direct_answer": DirectAnswer(
@@ -1556,159 +1716,256 @@ class InvestigationNodeSuite:
                     summary="Insufficient retrieved evidence to answer the question directly.",
                     confidence=0.0,
                     gaps=["No verified supporting evidence retrieved."],
-                ).model_dump(mode="json")
+                ).model_dump(mode="json"),
+                "timeline": [],
+                "policy_checks": [],
             }
 
-        # Preserve scripted tests that inject reasoning_llm without extra answer_question slots
+        # Preserve scripted tests that inject a reasoning LLM without answer slots.
         if self._injected_reasoning_llm:
             return {"direct_answer": {}}
 
-        if state.get("providers_unavailable"):
-            extractive = self._build_extractive_direct_answer(
-                pinned_records,
-                evidence_by_id,
-                reason="LLM providers unavailable; built extractive answer from verified records.",
-            )
-            return {"direct_answer": extractive.model_dump(mode="json")}
+        pinned_ids = list(state.get("pinned_evidence_ids") or [])
 
-        ordered_pinned = sorted(
-            pinned_records,
-            key=lambda r: (
-                0
-                if any(t in str(r.get("citation") or "") for t in (": payouts:", ": creators:", ": employees:"))
-                else 1
-            ),
+        composer_da, policy_checks, timeline, coverage_ids = compose_answer(
+            question=question_text,
+            evidence_by_id=evidence_by_id,
+            primary_entities=primary_entities,
+            tool_results=tool_results,
+            pinned_ids=pinned_ids,
         )
-        pinned_block = _format_evidence_map(
-            {str(r.get("evidence_id", i)): r for i, r in enumerate(ordered_pinned)},
-            query_text=state.get("question", ""),
-            max_items=20,
+        evidence_by_id = self._ensure_citations_in_evidence(
+            evidence_by_id, composer_da, tool_results
         )
-        # Stratify non-SQL evidence so DOC, EMAIL, SLACK, and LOG all reach answer_question
-        stratified_parts: list[str] = []
-        for st_name, st_limit in (("DOC", 6), ("EMAIL", 6), ("SLACK", 6), ("LOG", 4)):
-            subset = {
-                eid: ev
-                for eid, ev in evidence_by_id.items()
-                if str(ev.get("source_type") or "").upper() == st_name
+
+        if state.get("providers_unavailable"):
+            return {
+                "direct_answer": composer_da.model_dump(mode="json"),
+                "answer_mode": "deterministic composer",
+                "last_error": "providers_unavailable",
+                "timeline": timeline,
+                "policy_checks": policy_checks,
+                "evidence_by_id": evidence_by_id,
+                "warnings": [
+                    *(state.get("warnings") or []),
+                    "LLM providers unavailable; answer composed deterministically from verified records.",
+                ],
             }
-            if subset:
-                stratified_parts.append(
-                    _format_evidence_map(
-                        subset,
-                        query_text=state.get("question", ""),
-                        max_items=st_limit,
-                    )
-                )
-        other_block = "\n".join(p for p in stratified_parts if p) or _format_evidence_map(
-            evidence_by_id, query_text=state.get("question", ""), max_items=20
+
+        evidence_block, ref_map = self._reference_evidence_block(
+            evidence_by_id,
+            question=question_text,
+            pinned_ids=pinned_ids,
+            max_items=32,
         )
         prompt = DIRECT_ANSWER_PROMPT.format(
-            question=state.get("question", ""),
-            evidence_block=f"KEY RECORDS (PINNED SQL):\n{pinned_block}\n\nALL EVIDENCE:\n{other_block}",
+            question=question_text,
+            evidence_block=evidence_block,
         )
+
+        raw: _AnswerOutput | None = None
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            try:
+                llm = self._get_reasoning_llm() if attempt == 0 else self._get_fast_llm()
+                with llm_node_context("investigation:answer_question"):
+                    raw = await invoke_structured(llm, _AnswerOutput, prompt)
+                break
+            except (LLMError, ValidationError, ValueError) as exc:
+                last_exc = exc
+                logger.warning("answer_question attempt %d failed: %s", attempt + 1, exc)
+
+        if raw is None:
+            return {
+                "direct_answer": composer_da.model_dump(mode="json"),
+                "answer_mode": "deterministic composer",
+                "last_error": f"{type(last_exc).__name__}: {last_exc}" if last_exc else "LLM answer synthesis failed",
+                "timeline": timeline,
+                "policy_checks": policy_checks,
+                "evidence_by_id": evidence_by_id,
+                "warnings": [
+                    *(state.get("warnings") or []),
+                    f"LLM answer synthesis failed ({type(last_exc).__name__ if last_exc else 'unknown'}); "
+                    "answer composed deterministically from verified records.",
+                ],
+            }
+
         valid_citations = {
             str(ev.get("citation") or "").strip(): eid
             for eid, ev in evidence_by_id.items()
             if ev.get("citation")
         }
 
-        raw: DirectAnswer | None = None
-        last_exc: Exception | None = None
-        for attempt in range(2):
-            try:
-                llm = self._get_reasoning_llm() if attempt == 0 else self._get_fast_llm()
-                with llm_node_context("investigation:answer_question"):
-                    raw = await invoke_structured(llm, DirectAnswer, prompt)
-                break
-            except (LLMError, ValidationError, ValueError) as exc:
-                last_exc = exc
-                logger.warning("answer_question attempt %d failed: %s", attempt + 1, exc)
-
-        primary_entities = list(state.get("primary_entities") or [])
-        question_text = str(state.get("question") or "")
-        tracker = get_current_audit_tracker()
-        usage_summary = tracker.summarize() if tracker is not None else {}
-        calls_list = usage_summary.get("calls") or []
-        degraded_local = bool(
-            usage_summary.get("used_local_ollama")
-            and any(
-                is_small_local_model(str(c.get("provider", "")), str(c.get("model", "")))
-                for c in calls_list
-                if c.get("success")
-            )
-        )
-
-        if raw is None:
-            da, da_contradictions = self._build_structured_direct_answer(
-                pinned_records,
-                evidence_by_id,
-                primary_entities=primary_entities,
-                question=question_text,
-                degraded_local=degraded_local,
-            )
+        # Legacy model output: preserve compatibility with existing tests and clients.
+        if raw.items and not raw.headline:
+            verified_items: list[DirectAnswerItem] = []
+            real_gaps: list[str] = list(raw.gaps)
+            run_notes: list[str] = list(state.get("warnings") or [])
+            for item in raw.items:
+                cit_candidates = list(item.citations)
+                for eid in item.evidence_ids:
+                    ev = evidence_by_id.get(eid)
+                    if isinstance(ev, dict) and ev.get("citation"):
+                        cit_candidates.append(str(ev["citation"]))
+                kept_cits, cit_notes = normalize_citation_list(cit_candidates, evidence_by_id)
+                norm_val, val_notes = normalize_citations(item.value, evidence_by_id)
+                run_notes.extend(cit_notes)
+                run_notes.extend(val_notes)
+                if not kept_cits:
+                    kept_cits = self._repair_item_citations(
+                        item.label, norm_val, evidence_by_id, primary_entities
+                    )
+                if not kept_cits:
+                    real_gaps.append(f"No supporting evidence found for '{item.label}'.")
+                    continue
+                kept_cits = _filter_citations_for_item(
+                    item.label, norm_val, kept_cits, valid_citations, evidence_by_id
+                )
+                kept_eids = [valid_citations[c] for c in kept_cits if c in valid_citations]
+                ok_quote, quote_gap = _verify_verbatim_quote(norm_val, kept_eids, evidence_by_id)
+                if not ok_quote:
+                    if quote_gap:
+                        run_notes.append(quote_gap)
+                    continue
+                verified_items.append(
+                    DirectAnswerItem(
+                        label=item.label.strip() or "Fact",
+                        value=norm_val,
+                        citations=kept_cits,
+                        evidence_ids=kept_eids,
+                    )
+                )
+            legacy = composer_da.model_copy(deep=True)
+            legacy.items = verified_items
+            legacy.headline = verified_items
+            legacy.gaps = list(dict.fromkeys([*composer_da.gaps, *real_gaps]))
+            legacy.summary = " ".join(
+                f"{it.label}: {it.value} {' '.join(it.citations)}".strip()
+                for it in verified_items
+            )[:900] or composer_da.summary
+            legacy.confidence = composer_da.confidence
             return {
-                "direct_answer": da.model_dump(mode="json"),
-                "contradictions": list(dict.fromkeys([*(state.get("contradictions") or []), *da_contradictions])),
-                "warnings": [
-                    *(state.get("warnings") or []),
-                    f"LLM unavailable ({last_exc}); built structured answer from verified records.",
-                ],
+                "direct_answer": legacy.model_dump(mode="json"),
+                "timeline": timeline,
+                "policy_checks": policy_checks,
+                "evidence_by_id": evidence_by_id,
+                "warnings": list(dict.fromkeys(run_notes)),
             }
 
-        verified_items: list[DirectAnswerItem] = []
-        real_gaps: list[str] = list(raw.gaps)
-        run_notes: list[str] = list(state.get("warnings") or [])
-        for item in raw.items:
-            cit_candidates = list(item.citations)
-            for eid in item.evidence_ids:
-                ev = evidence_by_id.get(eid)
-                if isinstance(ev, dict) and ev.get("citation"):
-                    cit_candidates.append(str(ev["citation"]))
-            kept_cits, cit_notes = normalize_citation_list(cit_candidates, evidence_by_id)
-            norm_val, val_notes = normalize_citations(item.value, evidence_by_id)
-            run_notes.extend(cit_notes)
-            run_notes.extend(val_notes)
-            if not kept_cits:
-                # Repair in code rather than dropping if evidence supports the item's entities/numbers
-                kept_cits = self._repair_item_citations(
-                    item.label, norm_val, evidence_by_id, primary_entities
-                )
-            if not kept_cits:
-                real_gaps.append(f"No supporting evidence found for '{item.label}'.")
-                continue
-            kept_cits = _filter_citations_for_item(
-                item.label, norm_val, kept_cits, valid_citations, evidence_by_id
+        # New reference-based output: code renders every citation.
+        rendered_headline: list[DirectAnswerItem] = []
+        dropped_notes: list[str] = []
+        for entry in raw.headline:
+            item = self._render_reference_claim(
+                text=entry.text,
+                refs=list(entry.evidence_ids),
+                ref_map=ref_map,
+                evidence_by_id=evidence_by_id,
+                label=entry.label.strip() or "Finding",
             )
-            kept_eids = [valid_citations[c] for c in kept_cits if c in valid_citations]
-            ok_quote, quote_gap = _verify_verbatim_quote(norm_val, kept_eids, evidence_by_id)
-            if not ok_quote:
-                if quote_gap:
-                    run_notes.append(quote_gap)
+            if isinstance(item, DirectAnswerItem):
+                rendered_headline.append(item)
+            elif entry.text.strip():
+                dropped_notes.append("Dropped a headline claim whose evidence reference did not resolve.")
+
+        rendered_support: list[DirectAnswerSupport] = []
+        for entry in raw.supporting:
+            st = ""
+            if entry.evidence_ids:
+                first_ev = evidence_by_id.get(ref_map.get(entry.evidence_ids[0], ""))
+                if isinstance(first_ev, dict):
+                    st = str(first_ev.get("source_type") or "DOC").upper()
+            item = self._render_reference_claim(
+                text=entry.text,
+                refs=list(entry.evidence_ids),
+                ref_map=ref_map,
+                evidence_by_id=evidence_by_id,
+                label="",
+                source_type=st or "DOC",
+            )
+            if isinstance(item, DirectAnswerSupport):
+                rendered_support.append(item)
+            elif entry.text.strip():
+                dropped_notes.append("Dropped a supporting claim whose evidence reference did not resolve.")
+
+        # Merge deterministic facts that the model omitted (policy, requester, coverage, dates).
+        headline = list(rendered_headline)
+        used_llm_mode = bool(rendered_headline)
+        seen_composer_labels: set[str] = {it.label.lower() for it in headline}
+        for item in sorted(
+            composer_da.headline,
+            key=lambda it: 0 if it.label in {"Creator", "Amount", "Approval", "Request and reason"} else 1,
+        ):
+            if len(headline) >= 8:
+                break
+            lbl = item.label.lower()
+            if lbl in seen_composer_labels:
                 continue
-            clean_label = re.sub(r"\s*/\s*what metrics\??", "", item.label, flags=re.IGNORECASE).rstrip("?: ").strip()
-            verified_items.append(
+            seen_composer_labels.add(lbl)
+            headline.append(item)
+        if len(headline) < 2:
+            headline = list(composer_da.headline)
+            used_llm_mode = False
+        headline = [
+            item for item in headline
+            if not item.value.strip().lower().startswith("grounded record from")
+        ]
+
+        supporting: list[DirectAnswerSupport] = []
+        seen_support: set[str] = set()
+        for sup in [*rendered_support, *composer_da.supporting]:
+            cit = sup.citations[0] if sup.citations else ""
+            if not cit or cit in seen_support or sup.text.strip().lower().startswith("grounded record from"):
+                continue
+            seen_support.add(cit)
+            supporting.append(sup)
+
+        flat_items: list[DirectAnswerItem] = list(headline)
+        for sup in supporting:
+            if not sup.text.strip() or not sup.citations:
+                continue
+            flat_items.append(
                 DirectAnswerItem(
-                    label=clean_label or item.label,
-                    value=norm_val,
-                    citations=kept_cits,
-                    evidence_ids=kept_eids,
+                    label=f"Supporting evidence ({sup.source_type or 'DOC'})",
+                    value=sup.text,
+                    citations=list(sup.citations),
+                    evidence_ids=list(sup.evidence_ids),
                 )
             )
 
-        da, da_contradictions = self._build_structured_direct_answer(
-            pinned_records,
-            evidence_by_id,
-            primary_entities=primary_entities,
-            question=question_text,
-            existing_items=verified_items or None,
-            extra_gaps=real_gaps,
-            degraded_local=degraded_local,
+        summary_parts: list[str] = []
+        for item in headline:
+            missing_cits = [c for c in item.citations if c not in item.value]
+            part = f"{item.label}: {item.value}"
+            if missing_cits:
+                part = f"{part} {' '.join(missing_cits)}"
+            summary_parts.append(part.strip())
+        summary = " ".join(summary_parts)[:900]
+        gaps = list(
+            dict.fromkeys(
+                [
+                    *composer_da.gaps,
+                    *raw.gaps,
+                    *dropped_notes,
+                ]
+            )
+        )
+        answer = DirectAnswer(
+            items=flat_items,
+            headline=headline,
+            supporting=supporting,
+            policy_checks=policy_checks,
+            summary=summary or composer_da.summary,
+            confidence=composer_da.confidence,
+            gaps=gaps,
         )
         return {
-            "direct_answer": da.model_dump(mode="json"),
-            "contradictions": list(dict.fromkeys([*(state.get("contradictions") or []), *da_contradictions])),
-            "warnings": list(dict.fromkeys(run_notes)),
+            "direct_answer": answer.model_dump(mode="json"),
+            "answer_mode": "LLM" if used_llm_mode else "deterministic composer",
+            "timeline": timeline,
+            "policy_checks": policy_checks,
+            "evidence_by_id": evidence_by_id,
+            "warnings": list(dict.fromkeys([*(state.get("warnings") or []), *dropped_notes])),
         }
 
     async def ground_investigation_findings(self, state: InvestigationState) -> dict[str, Any]:
@@ -1876,18 +2133,19 @@ class InvestigationNodeSuite:
         tracker = get_current_audit_tracker()
         usage_summary = tracker.summarize() if tracker is not None else {}
         calls_list = usage_summary.get("calls") or []
+        answer_mode = str(state.get("answer_mode") or "deterministic composer")
         degraded_local = bool(
-            usage_summary.get("used_local_ollama")
-            and any(
-                is_small_local_model(str(c.get("provider", "")), str(c.get("model", "")))
-                for c in calls_list
-                if c.get("success")
+            answer_mode == "deterministic composer"
+            or (
+                usage_summary.get("used_local_ollama")
+                and any(
+                    is_small_local_model(str(c.get("provider", "")), str(c.get("model", "")))
+                    for c in calls_list
+                    if c.get("success")
+                )
             )
         )
-        if degraded_local:
-            limitations.append(
-                "Answered with a small local model; results may be incomplete."
-            )
+        # Provider/model fallback details belong in diagnostics, not the answer text.
 
         book_final = EvidenceBook.from_state(
             evidence_by_id,
@@ -1965,25 +2223,59 @@ class InvestigationNodeSuite:
         for g in gc_gaps:
             _append_unique(evidence_gaps, g)
 
-        primary_ents = set(state.get("primary_entities") or [])
-        primary_ev_count = (
-            sum(
-                1
-                for ev in evidence_by_id.values()
-                if any(
-                    ent in f"{ev.get('citation', '')} {ev.get('content', '')}".upper()
-                    for ent in primary_ents
-                )
-            )
-            if primary_ents
-            else len(evidence_by_id)
-        )
-        pair_count = (primary_ev_count * max(0, primary_ev_count - 1)) // 2
         final_contradictions = list(state.get("contradictions") or [])
-        if not final_contradictions:
-            final_contradictions = [
-                f"None found after checking {pair_count} primary-entity evidence pairs."
-            ]
+        policy_checks = list((direct_answer.policy_checks if direct_answer else []) or [])
+        timeline = list(state.get("timeline") or [])
+        llm_health = state.get("llm_health") or {}
+        provider_checks = (
+            (llm_health.get("roles") or {}).get("providers")
+            if isinstance(llm_health.get("roles"), dict)
+            else {}
+        ) or {}
+        primary_call = next(
+            (c for c in reversed(calls_list) if c.get("success")),
+            (calls_list[-1] if calls_list else {}),
+        )
+        primary_provider = str(
+            primary_call.get("provider")
+            or (llm_health.get("roles") or {}).get("primary_provider")
+            or ""
+        )
+        primary_model = str(
+            primary_call.get("model")
+            or (llm_health.get("roles") or {}).get("primary_model")
+            or ""
+        )
+        last_error = str(
+            state.get("last_error")
+            or (state.get("errors")[-1] if state.get("errors") else "")
+            or ""
+        )
+        diagnostics = {
+            "mode": answer_mode,
+            "llm_ready": bool(llm_health.get("ready", False)),
+            "degraded": bool(llm_health.get("degraded", False) or degraded_local),
+            "provider": primary_provider,
+            "model": primary_model,
+            "last_error": last_error,
+            "provider_checks": provider_checks,
+            "models_used": {
+                str(node): list(info.get("providers") or [])
+                for node, info in (usage_summary.get("by_node") or {}).items()
+            },
+            "fallbacks": [
+                str(item)
+                for item in [*(state.get("warnings") or []), *(state.get("errors") or [])]
+                if any(
+                    word in str(item).lower()
+                    for word in ("fallback", "provider", "degraded", "retry", "unavailable", "failed")
+                )
+            ],
+            "evidence_by_type": evidence_by_type,
+            "tool_calls": state.get("tool_call_count", 0),
+        }
+        if llm_health.get("message"):
+            diagnostics["message"] = str(llm_health.get("message"))
 
         report = InvestigationReport(
             investigation_id=state.get("investigation_id", ""),
@@ -2015,6 +2307,9 @@ class InvestigationNodeSuite:
                 "evidence_gaps": grounding.get("evidence_gaps") or [],
                 "unresolved_claims": grounding.get("unresolved_claims") or [],
             },
+            timeline=timeline,
+            policy_checks=policy_checks,
+            diagnostics=diagnostics,
             limitations=limitations,
             errors=list(state.get("errors") or []),
             warnings=list(state.get("warnings") or []),

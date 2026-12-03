@@ -37,6 +37,11 @@ class InvestigationState(TypedDict, total=False):
     decision_reason: str
     budget_exhausted: bool
     direct_answer: dict[str, Any]
+    answer_mode: str
+    last_error: str
+    timeline: list[dict[str, Any]]
+    policy_checks: list[str]
+    llm_health: dict[str, Any]
     tool_mode: str
     data_ready: bool
     proposed_conclusion: str

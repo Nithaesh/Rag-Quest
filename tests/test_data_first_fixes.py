@@ -807,3 +807,223 @@ def test_upload_source_file_calls_run_ingestion(tmp_path: Path, monkeypatch: Any
         assert body["status"] == "ready"
         assert (tmp_path / "data" / "raw" / "emails.json").is_file()
         assert called == [Path("data/raw")]
+
+
+def test_round8_composer_reasons_policy_actors_timeline_and_coverage() -> None:
+    from core.agents.investigation.answer_composer import compose_answer
+
+    evidence_by_id = {
+        "sql-acct": {
+            "evidence_id": "sql-acct",
+            "source_type": "SQL",
+            "citation": "[SQL: accounts:AC-901]",
+            "content": "account_id=AC-901, handle=NovaMedia, tier=Gold, kyc_status=PENDING, watch_hours=24500",
+        },
+        "sql-tx": {
+            "evidence_id": "sql-tx",
+            "source_type": "SQL",
+            "citation": "[SQL: payouts:TX-700]",
+            "content": "payout_id=TX-700, account_id=AC-901, gross_inr=500000, net_inr=350000, fee_pct=30, approved_by=EMP-902, paid_at=2026-11-02T10:00:00Z",
+        },
+        "sql-emp-req": {
+            "evidence_id": "sql-emp-req",
+            "source_type": "SQL",
+            "citation": "[SQL: employees:EMP-901]",
+            "content": "emp_id=EMP-901, name=Rohan Verma, email=rohan.verma@example.test",
+        },
+        "sql-emp-app": {
+            "evidence_id": "sql-emp-app",
+            "source_type": "SQL",
+            "citation": "[SQL: employees:EMP-902]",
+            "content": "emp_id=EMP-902, name=Meera Iyer, email=meera.iyer@example.test",
+        },
+        "doc-p1": {
+            "evidence_id": "doc-p1",
+            "source_type": "DOC",
+            "citation": "[DOC: Payout_Policy.pdf#p1]",
+            "content": "Gold tier requires kyc_status = 'VERIFIED' and watch_hours >= 10000 before disbursement.",
+        },
+        "doc-p2": {
+            "evidence_id": "doc-p2",
+            "source_type": "DOC",
+            "citation": "[DOC: Payout_Policy.pdf#p2]",
+            "content": "Manual overrides are prohibited when kyc_status = 'PENDING'.",
+        },
+        "doc-sum": {
+            "evidence_id": "doc-sum",
+            "source_type": "DOC",
+            "citation": "[DOC: Q4_Financial_Summary.pdf#p2]",
+            "content": "AC-901 NovaMedia received TX-700 for ₹3,50,000 net.",
+        },
+        "em-1": {
+            "evidence_id": "em-1",
+            "source_type": "EMAIL",
+            "citation": "[EMAIL: EM-9001]",
+            "timestamp": "2026-11-01T09:00:00Z",
+            "metadata": {"thread_id": "thr-900"},
+            "content": (
+                "From: rohan.verma@example.test\nTo: meera.iyer@example.test\n"
+                "Subject: Exception for AC-901\nDate: 2026-11-01T09:00:00Z\n\n"
+                "NovaMedia is an independent partner-tier creator who logged 24500 watch hours. "
+                "We need an urgent exception because their tax form had a name mismatch and kyc_status is PENDING ahead of the festive deadline. "
+                "Please release TX-700 today."
+            ),
+        },
+        "sl-1": {
+            "evidence_id": "sl-1",
+            "source_type": "SLACK",
+            "citation": "[SLACK: SL-9001]",
+            "timestamp": "2026-11-01T09:15:00Z",
+            "metadata": {"thread_id": "thr-900"},
+            "content": "[#finance | 2026-11-01T09:15:00Z] Due to the urgent deadline on AC-901, approved TX-700.",
+        },
+        "sl-unrelated": {
+            "evidence_id": "sl-unrelated",
+            "source_type": "SLACK",
+            "citation": "[SLACK: SL-9999]",
+            "timestamp": "2026-11-01T08:00:00Z",
+            "content": "[#random | 2026-11-01T08:00:00Z] Meera Iyer is out for lunch.",
+        },
+    }
+    da, policy_checks, timeline, _cov = compose_answer(
+        question="Which account received TX-700 despite pending KYC? How much was paid and who approved it?",
+        evidence_by_id=evidence_by_id,
+        primary_entities=["AC-901", "TX-700", "NovaMedia", "Meera Iyer", "EMP-902"],
+    )
+    req_item = next(it for it in da.headline if it.label == "Request and reason")
+    assert "urgent exception because" in req_item.value
+    assert "independent partner-tier" not in req_item.value
+    assert "Rohan Verma (EMP-901)" in req_item.value
+    assert "[SQL: employees:EMP-901]" in req_item.citations
+
+    viol_items = [it for it in da.headline if it.label == "Policy / control violation"]
+    assert viol_items, f"Expected Policy / control violation item in {da.headline}"
+    assert "violates rule" in viol_items[0].value
+    assert any("Payout_Policy.pdf#p1" in c for c in (s.citations[0] for s in da.supporting if s.citations))
+    assert any("Q4_Financial_Summary.pdf#p2" in c for c in (s.citations[0] for s in da.supporting if s.citations))
+
+    tl_cits = {e["citation"] for e in timeline}
+    assert "[SQL: payouts:TX-700]" in tl_cits
+    assert "[EMAIL: EM-9001]" in tl_cits
+    assert "[SLACK: SL-9001]" in tl_cits
+    assert "[SLACK: SL-9999]" not in tl_cits
+    assert all(not e["event"].startswith("[#") for e in timeline)
+
+
+def test_round8_stub_filtering_verbatim_nbsp_and_contradictions_format() -> None:
+    from apps.api.routes.investigate import _map_report_for_frontend
+    from core.agents.investigation.evidence_book import EvidenceBook
+    from core.agents.investigation.nodes import _verify_verbatim_quote
+
+    book = EvidenceBook()
+    assert book.add({"evidence_id": "stub-1", "citation": "[SQL: creators:CR-1]", "content": "Grounded record from resolve_entity"}) is False
+
+    ok, gap = _verify_verbatim_quote(
+        'Policy says "kyc_status must be VERIFIED."',
+        ["doc-1"],
+        {"doc-1": {"content": "Policy says kyc_status\u00a0must be VERIFIED"}},
+    )
+    assert ok, f"Expected NBSP/punctuation-normalized verbatim match, got gap={gap}"
+
+    mapped = _map_report_for_frontend(
+        {
+            "question": "Why did it fail?",
+            "objective": "Test",
+            "executive_summary": "Done",
+            "evidence": [
+                {"evidence_id": "s1", "source_type": "SQL", "citation": "[SQL: a:1]", "content": "Grounded record from resolve_entity"},
+                {"evidence_id": "e1", "source_type": "SQL", "citation": "[SQL: a:2]", "content": "id=2"},
+            ],
+            "direct_answer": {
+                "headline": [{"label": "Stub", "value": "Grounded record from resolve_entity", "citations": ["[SQL: a:1]"]}],
+                "items": [{"label": "Stub", "value": "Grounded record from resolve_entity", "citations": ["[SQL: a:1]"]}],
+                "supporting": [],
+            },
+            "policy_checks": ["Rule check passed: \"x\" [DOC: p.pdf#p1]"],
+            "contradictions": ["0 pairs checked"],
+            "diagnostics": {"mode": "deterministic composer", "llm_ready": False, "degraded": True},
+        }
+    )
+    blob = f"{mapped}"
+    assert "Grounded record from" not in blob
+    assert mapped["contradictions"] == ["none"]
+    assert mapped["diagnostics"]["mode"] == "deterministic composer"
+
+
+def test_final_round_no_internal_ids_and_processing_notes_moved_to_diagnostics() -> None:
+    import re
+
+    from apps.api.routes.investigate import _map_report_for_frontend
+
+    mapped = _map_report_for_frontend(
+        {
+            "question": "Who approved the payout?",
+            "objective": "Verify payout",
+            "executive_summary": "Approved (as shown in query_sql-1-27b80a21e7) and 78d7a36e4ea7c03c466914ba.",
+            "grounded_conclusion": "Details in query_sql-1-27b80a21e7.",
+            "hypotheses": [
+                {
+                    "hypothesis_id": "H-1",
+                    "statement": "Payout issued per query_sql-1-27b80a21e7",
+                    "status": "SUPPORTED",
+                    "supporting_evidence_ids": ["query_sql-1-27b80a21e7"],
+                }
+            ],
+            "evidence": [
+                {
+                    "evidence_id": "query_sql-1-27b80a21e7",
+                    "source_type": "SQL",
+                    "citation": "[SQL: payouts:PAY-999]",
+                    "content": "payout_id=PAY-999",
+                },
+                {
+                    "evidence_id": "78d7a36e4ea7c03c466914ba",
+                    "source_type": "DOC",
+                    "citation": "[DOC: Policy.pdf#p1]",
+                    "content": "Policy text",
+                },
+            ],
+            "direct_answer": {
+                "summary": "See query_sql-1-27b80a21e7",
+                "headline": [
+                    {
+                        "label": "Payout",
+                        "value": "PAY-999 (as shown in query_sql-1-27b80a21e7)",
+                        "citations": ["[SQL: payouts:PAY-999]"],
+                        "evidence_ids": ["query_sql-1-27b80a21e7"],
+                    }
+                ],
+                "items": [],
+                "supporting": [],
+            },
+            "timeline": [
+                {
+                    "ts": "2026-10-05T10:00:00Z",
+                    "event": "Event from query_sql-1-27b80a21e7",
+                    "citation": "[SQL: payouts:PAY-999]",
+                }
+            ],
+            "evidence_gaps": [
+                "Dropped unverified policy quote",
+                "No log evidence found for this payout.",
+            ],
+            "warnings": ["LLM fallback to deterministic composer"],
+        }
+    )
+    internal_re = re.compile(
+        r"\b(?:query_sql|resolve_entity|search_comms|search_documents|search_logs)-\d+-[a-f0-9]+\b|\b[a-f0-9]{24}\b"
+    )
+    user_texts = [
+        mapped["summary"],
+        mapped["report_markdown"],
+        *[h["statement"] for h in mapped["hypotheses"]],
+        *[tl["event"] for tl in mapped["timeline"]],
+        mapped["direct_answer"]["summary"],
+        *[it["value"] for it in mapped["direct_answer"]["headline"]],
+    ]
+    for txt in user_texts:
+        assert not internal_re.search(txt), f"Internal ID leaked into user text: {txt}"
+    assert "[SQL: payouts:PAY-999]" in mapped["summary"]
+    assert "[DOC: Policy.pdf#p1]" in mapped["summary"]
+    assert mapped["gaps"] == ["No log evidence found for this payout."]
+    assert len(mapped["diagnostics"].get("notes") or []) >= 2

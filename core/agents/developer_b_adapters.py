@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from collections.abc import Iterable
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
@@ -95,6 +96,11 @@ def _evidence_from_refs(
 ) -> list[Evidence]:
     items: list[Evidence] = []
     seen: set[str] = set()
+    clean_summary = re.sub(r"\s+", " ", summary_text or "").strip()
+    if not clean_summary:
+        # A bare locator is not evidence.  Returning a placeholder here used
+        # to leak "Grounded record from ..." into reports.
+        return items
     for idx, raw_ref in enumerate(refs, start=1):
         ref = str(raw_ref).strip()
         if not ref or ref in seen:
@@ -108,7 +114,7 @@ def _evidence_from_refs(
                 source_id=ref,
                 source_ref=ref,
                 locator=ref,
-                content=summary_text or f"Grounded record from {tool_name}: {ref}",
+                content=clean_summary,
                 citation=ref,
                 metadata={"tool_name": tool_name, "simulated": False},
             )
@@ -533,15 +539,34 @@ def real_search_logs(
         records = raw_data
     else:
         records = []
-    for idx, rec in enumerate(records[:20], start=1):
+    for idx, rec in enumerate(records[: max(1, min(limit, 200))], start=1):
         if not isinstance(rec, dict):
             continue
-        raw_loc = str(rec.get("locator") or rec.get("citation_locator") or "").strip()
-        if not raw_loc and rec.get("source_file") and rec.get("line_number"):
-            raw_loc = f"[LOG: {Path(str(rec['source_file'])).name}:{rec['line_number']}]"
+        raw_loc = str(
+            rec.get("locator")
+            or rec.get("physical_line_locator")
+            or rec.get("citation_locator")
+            or ""
+        ).strip()
+        if not raw_loc and rec.get("source_file") and (
+            rec.get("line_number") or rec.get("physical_line_start")
+        ):
+            line_no = rec.get("line_number") or rec.get("physical_line_start")
+            raw_loc = f"[LOG: {Path(str(rec['source_file'])).name}:{line_no}]"
         if not raw_loc or raw_loc.startswith("[LOG: record:"):
             continue
-        msg = str(rec.get("raw_line") or rec.get("message") or rec)
+        fields = rec.get("fields") if isinstance(rec.get("fields"), dict) else {}
+        msg = str(
+            rec.get("raw_line")
+            or rec.get("message")
+            or rec.get("unparsed_message")
+            or rec.get("raw_text")
+            or ""
+        ).strip()
+        if not msg and fields:
+            msg = ", ".join(f"{k}={v}" for k, v in fields.items() if v not in (None, ""))
+        if not msg:
+            continue
         digest = hashlib.sha1(raw_loc.encode("utf-8")).hexdigest()[:10]
         evidence.append(
             Evidence(
@@ -553,14 +578,14 @@ def real_search_logs(
                 content=msg,
                 citation=raw_loc,
                 timestamp=rec.get("timestamp_utc"),
-                metadata={"tool_name": "search_logs", "simulated": False},
+                metadata={
+                    "tool_name": "search_logs",
+                    "simulated": False,
+                    "fields": fields,
+                    "source_file": rec.get("source_file"),
+                    "line": rec.get("physical_line_start") or rec.get("line_number"),
+                },
             )
-        )
-    if not evidence and resp.get("source_references"):
-        evidence = _evidence_from_refs(
-            resp["source_references"],
-            tool_name="search_logs",
-            default_source_type="log",
         )
 
     return _tool_response_to_result(
@@ -639,19 +664,29 @@ def real_resolve_entity(name_or_id: str) -> ToolResult:
                 if card and len(card.primary_key) == 1:
                     pk_col = card.primary_key[0]
                     try:
-                        q_res = store.execute_read_only(
+                        rows = store.fetch_rows(
                             f'SELECT * FROM "{tbl}" WHERE "{pk_col}" = ? LIMIT 1',
                             [pk_val],
                         )
-                        if q_res.rows:
+                        if rows:
                             row_text = ", ".join(
-                                f"{k}={v}" for k, v in q_res.rows[0].items() if v is not None
+                                f"{k}={v}" for k, v in rows[0].items() if v is not None
                             )
                     except Exception:
                         row_text = ""
-            if not row_text and data.get("canonical_name"):
-                row_text = f"entity_id={data.get('resolved_entity_id') or name_or_id}, name={data.get('canonical_name')}"
-            if row_text:
+            if not row_text and cit.startswith("[SQL:") and data.get("canonical_attributes"):
+                attrs = data.get("canonical_attributes") or {}
+                if isinstance(attrs, dict) and attrs:
+                    row_text = ", ".join(
+                        f"{k}={v}" for k, v in attrs.items() if v not in (None, "")
+                    )
+            if not row_text and cit.startswith("[SQL:") and data.get("entity"):
+                entity = data.get("entity") or {}
+                row_text = (
+                    f"entity_id={entity.get('entity_id') or name_or_id}, "
+                    f"name={entity.get('canonical_name') or name_or_id}"
+                )
+            if row_text and cit.startswith("[SQL:"):
                 digest = hashlib.sha1(cit.encode("utf-8")).hexdigest()[:10]
                 built.append(
                     Evidence(

@@ -93,6 +93,80 @@ def _manifest_kind_to_source_type(source_kind: str) -> str:
     return lowered.upper() or "UNKNOWN"
 
 
+_SLACK_LOOKUPS_CACHE: tuple[dict[str, str], dict[str, str]] | None = None
+
+
+def _load_slack_lookups() -> tuple[dict[str, str], dict[str, str]]:
+    """Return ``(channel_id_to_name, user_id_to_name)`` from ``channels.json`` and ``users.json``."""
+    global _SLACK_LOOKUPS_CACHE
+    if _SLACK_LOOKUPS_CACHE is not None:
+        return _SLACK_LOOKUPS_CACHE
+    import json
+    import os
+    from pathlib import Path
+
+    ch_map: dict[str, str] = {}
+    u_map: dict[str, str] = {}
+    roots = [
+        Path(os.getenv("MWI_DATASET_DIR", "data/raw")),
+        Path("data/raw"),
+    ]
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for ch_path in root.rglob("channels.json"):
+            try:
+                rows = json.loads(ch_path.read_text(encoding="utf-8-sig"))
+                if isinstance(rows, list):
+                    for r in rows:
+                        if isinstance(r, dict) and r.get("channel_id") and r.get("name"):
+                            name = str(r["name"]).strip()
+                            ch_map[str(r["channel_id"]).strip()] = name if name.startswith("#") else f"#{name}"
+            except Exception:
+                pass
+        for u_path in root.rglob("users.json"):
+            try:
+                rows = json.loads(u_path.read_text(encoding="utf-8-sig"))
+                if isinstance(rows, list):
+                    for r in rows:
+                        if isinstance(r, dict) and r.get("user_id"):
+                            uname = str(r.get("display_name") or r.get("real_name") or r.get("name") or "").strip()
+                            if uname:
+                                u_map[str(r["user_id"]).strip()] = uname
+            except Exception:
+                pass
+        if ch_map or u_map:
+            break
+    _SLACK_LOOKUPS_CACHE = (ch_map, u_map)
+    return _SLACK_LOOKUPS_CACHE
+
+
+def _resolve_slack_ids_in_text(text: str, meta: dict[str, Any]) -> str:
+    """Replace raw channel/user IDs like ``#CH-06`` / ``U-005`` with names from metadata/JSON."""
+    import re
+
+    ch_map, u_map = _load_slack_lookups()
+    out = text
+    ch_id = str(meta.get("channel_id") or "").strip()
+    ch_name = str(meta.get("channel_name") or ch_map.get(ch_id) or "").strip()
+    if ch_id and ch_name:
+        if not ch_name.startswith("#"):
+            ch_name = f"#{ch_name}"
+        out = out.replace(f"#{ch_id}", ch_name).replace(ch_id, ch_name)
+    for cid, cname in ch_map.items():
+        if f"#{cid}" in out:
+            out = out.replace(f"#{cid}", cname)
+
+    u_id = str(meta.get("user_id") or "").strip()
+    u_name = str(meta.get("user_name") or u_map.get(u_id) or "").strip()
+    if u_id and u_name and u_name != u_id:
+        out = re.sub(rf"\b{re.escape(u_id)}\b", u_name, out)
+    for uid, uname in u_map.items():
+        if uid in out and uname != uid:
+            out = re.sub(rf"\b{re.escape(uid)}\b", uname, out)
+    return out
+
+
 def _chunk_to_evidence(chunk: RetrievedChunk, *, canonical_source_type: str) -> Evidence:
     raw_entities = chunk.metadata.get("entities")
     entities = (
@@ -135,7 +209,8 @@ def _chunk_to_evidence(chunk: RetrievedChunk, *, canonical_source_type: str) -> 
             ctx_lines = [ln for ln in lines if ln != anchor_ln]
             eff_text = anchor_ln
             if ctx_lines:
-                meta.setdefault("context", "\n".join(ctx_lines))
+                meta.setdefault("context", "\n".join(_resolve_slack_ids_in_text(ln, meta) for ln in ctx_lines))
+        eff_text = _resolve_slack_ids_in_text(eff_text, meta)
 
     return Evidence(
         evidence_id=chunk.chunk_id,
@@ -345,6 +420,62 @@ def _duckdb_email_fallback(query: str, limit: int = 8) -> list[Evidence]:
         return []
 
 
+def _expand_comms_threads(existing: list[Evidence], settings: RetrievalSettings) -> list[Evidence]:
+    """Include sibling messages in the same Slack/email thread from ``fts.sqlite``."""
+    import json
+    import sqlite3
+
+    fts_path = settings.resolve_path(settings.fts_sqlite_path)
+    if not fts_path.is_file():
+        return existing
+    thread_ids = {
+        str(ev.metadata.get("thread_id") or "").strip()
+        for ev in existing
+        if ev.metadata.get("thread_id")
+    }
+    if not thread_ids:
+        return existing
+
+    seen_cits = {ev.citation for ev in existing}
+    added: list[Evidence] = []
+    try:
+        with sqlite3.connect(f"file:{fts_path}?mode=ro", uri=True) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                "SELECT chunk_id, source_id, text, source_type, source_ref, locator, timestamp, metadata_json "
+                "FROM chunks_fts WHERE source_type IN ('SLACK', 'EMAIL')"
+            ).fetchall()
+            for r in rows:
+                meta = json.loads(r["metadata_json"] or "{}") if r["metadata_json"] else {}
+                tid = str(meta.get("thread_id") or "").strip()
+                if not tid or tid not in thread_ids:
+                    continue
+                st = str(r["source_type"] or "SLACK").upper()
+                cit = cite(st, str(r["source_ref"] or ""), str(r["locator"] or ""))
+                if cit in seen_cits:
+                    continue
+                seen_cits.add(cit)
+                txt = str(r["text"] or "")
+                if st == "SLACK":
+                    txt = _resolve_slack_ids_in_text(txt, meta)
+                added.append(
+                    Evidence(
+                        evidence_id=str(r["chunk_id"]),
+                        source_type=st,
+                        source_ref=str(r["source_ref"] or ""),
+                        locator=str(r["locator"] or ""),
+                        citation=cit,
+                        text=txt,
+                        timestamp=r["timestamp"],
+                        score=0.75,
+                        metadata=meta,
+                    )
+                )
+    except Exception:
+        return existing
+    return [*existing, *added[:20]]
+
+
 def search_comms(
     query: str,
     k: int = 8,
@@ -363,7 +494,11 @@ def search_comms(
     if not has_email and (not filters or str(filters.get("source_type", "")).upper() in {"", "EMAIL"}):
         email_hits = _duckdb_email_fallback(query, limit=k)
         if email_hits:
-            return res.model_copy(update={"evidence": [*res.evidence, *email_hits]})
+            res = res.model_copy(update={"evidence": [*res.evidence, *email_hits]})
+    if res.evidence and (not filters):
+        expanded = _expand_comms_threads(list(res.evidence), load_retrieval_settings())
+        if len(expanded) > len(res.evidence):
+            res = res.model_copy(update={"evidence": expanded})
     return res
 
 

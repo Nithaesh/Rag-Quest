@@ -118,7 +118,25 @@ def _map_report_for_frontend(raw_report: dict[str, Any]) -> dict[str, Any]:
         _map_hypothesis_for_frontend(h, ev_by_id)
         for h in (raw_report.get("hypotheses") or [])
     ]
-    evidence = [_map_evidence_for_frontend(e) for e in raw_evidence]
+    evidence = [
+        _map_evidence_for_frontend(e)
+        for e in raw_evidence
+        if not str(e.get("text") or e.get("content") or "").strip().lower().startswith("grounded record from")
+    ]
+    direct_answer = raw_report.get("direct_answer")
+    if isinstance(direct_answer, dict):
+        direct_answer = dict(direct_answer)
+        for key in ("headline", "items"):
+            if isinstance(direct_answer.get(key), list):
+                direct_answer[key] = [
+                    it for it in direct_answer[key]
+                    if not (isinstance(it, dict) and str(it.get("value") or "").strip().lower().startswith("grounded record from"))
+                ]
+        if isinstance(direct_answer.get("supporting"), list):
+            direct_answer["supporting"] = [
+                sup for sup in direct_answer["supporting"]
+                if not (isinstance(sup, dict) and str(sup.get("text") or "").strip().lower().startswith("grounded record from"))
+            ]
     findings = list(raw_report.get("findings") or [])
     question_text = str(raw_report.get("question") or "")
     is_factual_q = bool(
@@ -214,16 +232,92 @@ def _map_report_for_frontend(raw_report: dict[str, Any]) -> dict[str, Any]:
             timeline.append({"ts": ts_fmt, "event": f"{txt} {cit}".strip() if cit else txt})
     timeline = timeline[:12]
 
+    from core.agents.investigation.citations import normalize_citations
+
     raw_gaps = list(raw_report.get("evidence_gaps") or [])
     internal_prefixes = ("Dropped ", "Removed ", "LLM ")
-    real_gaps = [g for g in raw_gaps if not str(g).startswith(internal_prefixes)]
-    run_notes = list(raw_report.get("limitations") or []) + [
-        g for g in raw_gaps if str(g).startswith(internal_prefixes)
-    ] + [str(w) for w in (raw_report.get("warnings") or []) if str(w) not in (raw_report.get("limitations") or [])]
+    processing_words = ("fallback", "retry", "degraded", "provider", "unavailable", "rate limit")
+
+    is_failed_report = str(raw_report.get("status") or "") == "failed"
+
+    def _is_processing_note(msg: str) -> bool:
+        s = str(msg).strip()
+        if s.startswith(internal_prefixes):
+            return True
+        if is_failed_report:
+            return False
+        low = s.lower()
+        return any(w in low for w in processing_words)
+
+    real_gaps = [str(g) for g in raw_gaps if not _is_processing_note(str(g))]
+    processing_notes = [
+        str(n)
+        for n in [
+            *raw_gaps,
+            *(raw_report.get("limitations") or []),
+            *(raw_report.get("warnings") or []),
+        ]
+        if _is_processing_note(str(n))
+    ]
+    run_notes = [
+        str(n)
+        for n in (raw_report.get("limitations") or [])
+        if not _is_processing_note(str(n))
+    ]
+
+    # Strip any internal IDs from all user-visible text fields
+    summary_text, _ = normalize_citations(str(raw_report.get("executive_summary") or ""), ev_by_id)
+    conclusion, _ = normalize_citations(conclusion, ev_by_id)
+    for h in hypotheses:
+        h["statement"], _ = normalize_citations(str(h.get("statement") or ""), ev_by_id)
+    ranked_causes = [normalize_citations(str(rc), ev_by_id)[0] for rc in ranked_causes]
+    for tl in timeline:
+        tl["event"], _ = normalize_citations(str(tl.get("event") or ""), ev_by_id)
+    if isinstance(direct_answer, dict):
+        if direct_answer.get("summary"):
+            direct_answer["summary"], _ = normalize_citations(str(direct_answer["summary"]), ev_by_id)
+        for key in ("headline", "items"):
+            if isinstance(direct_answer.get(key), list):
+                for it in direct_answer[key]:
+                    if isinstance(it, dict) and it.get("value"):
+                        it["value"], _ = normalize_citations(str(it["value"]), ev_by_id)
+        if isinstance(direct_answer.get("supporting"), list):
+            for sup in direct_answer["supporting"]:
+                if isinstance(sup, dict) and sup.get("text"):
+                    sup["text"], _ = normalize_citations(str(sup["text"]), ev_by_id)
+        if isinstance(direct_answer.get("gaps"), list):
+            direct_answer["gaps"] = [
+                str(g) for g in direct_answer["gaps"] if not _is_processing_note(str(g))
+            ]
+
+    diagnostics = dict(raw_report.get("diagnostics") or {})
+    if processing_notes:
+        diagnostics["notes"] = list(dict.fromkeys([*(diagnostics.get("notes") or []), *processing_notes]))
+
+    policy_checks = [
+        str(p)
+        for p in (
+            raw_report.get("policy_checks")
+            or (direct_answer or {}).get("policy_checks")
+            or []
+        )
+        if not str(p).strip().lower().startswith("grounded record from")
+    ]
+    raw_contradictions = [
+        str(c)
+        for c in (raw_report.get("contradictions") or [])
+        if str(c).strip() and not re.search(r"\b\d+\s+pairs?\b", str(c), re.I)
+    ]
+    if not raw_contradictions:
+        checks_ran = any(
+            not p.lower().startswith("policy comparison not checked")
+            for p in policy_checks
+        )
+        raw_contradictions = ["none"] if checks_ran else ["not checked"]
 
     return {
         "title": str(raw_report.get("objective") or raw_report.get("question") or "Investigation"),
-        "summary": str(raw_report.get("executive_summary") or ""),
+        "summary": summary_text,
         "status": str(raw_report.get("status") or "completed"),
         "status_detail": str(raw_report.get("status_detail") or ""),
         "synthesis_completed": bool(raw_report.get("synthesis_completed", True)),
@@ -232,12 +326,14 @@ def _map_report_for_frontend(raw_report: dict[str, Any]) -> dict[str, Any]:
         "ranked_root_causes": ranked_causes,
         "recommendations": [],
         "limitations": list(dict.fromkeys(run_notes)),
-        "direct_answer": raw_report.get("direct_answer"),
+        "direct_answer": direct_answer,
         "tool_mode": str(raw_report.get("tool_mode") or "real"),
         "data_ready": bool(raw_report.get("data_ready", True)),
         "degraded_local_model": bool(raw_report.get("degraded_local_model", False)),
         "timeline": timeline,
-        "contradictions": list(raw_report.get("contradictions") or []),
+        "policy_checks": policy_checks,
+        "diagnostics": diagnostics,
+        "contradictions": raw_contradictions,
         "gaps": real_gaps,
         "errors": list(raw_report.get("errors") or []),
         "warnings": list(raw_report.get("warnings") or []),

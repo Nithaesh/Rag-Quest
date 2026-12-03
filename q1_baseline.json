@@ -1,0 +1,3060 @@
+{
+  "investigation_id": "inv-84d39ae07c86",
+  "question": "Which creator received a major Q3 payout despite failing mandatory onboarding requirements? How much was paid, and who approved it?",
+  "objective": "Identify the creator who received a Q3 payout despite failing onboarding requirements, the amount paid, and the approver.",
+  "executive_summary": "Creator: AetherStream (CR-208), tier=Partner, kyc_status=PENDING, watch_hours_q3=48200 [SQL: creators:CR-208] Amount: Net ₹4,20,000 = Gross ₹6,00,000 minus platform fee ₹1,80,000 (30.0%) (PAY-8801, status=PAID, paid_at=2026-10-05T10:00:00Z) [SQL: payouts:PAY-8801] Approver: Priya Sharma (EMP-040), Finance Operations Lead [SQL: employees:EMP-040] Rule versus record: Rule: \"DEPARTMENTAL LEADERSHIP & KEY ESCALATION CONTACTS Emp ID Name Role Email Subnet IP --------+--------------------+------------------------------+----------------------------+------------ EMP-001 Siddhar",
+  "status": "completed",
+  "status_detail": "",
+  "synthesis_completed": true,
+  "providers_unavailable": false,
+  "hypotheses": [
+    {
+      "hypothesis_id": "H1",
+      "statement": "Creator CR-208 (handle AetherStream) received a Q3 payout (PAY-8801) of gross ₹6,00,000.0 (net ₹4,20,000.0) despite having kyc_status as PENDING, and the payout was approved by EMP-040 (Priya Sharma, Finance Operations Lead).",
+      "rationale": "",
+      "status": "SUPPORTED",
+      "supporting_evidence_ids": [
+        "query_sql-2-c67dd89bb7",
+        "query_sql-3-27b80a21e7",
+        "query_sql-4-4f2a8fe483",
+        "37d0e70d34350e99365976ff",
+        "457b7d89fcc59a11f03eaf48"
+      ],
+      "contradicting_evidence_ids": [],
+      "evidence_gaps": [],
+      "explanation": "",
+      "confidence": 0.89
+    }
+  ],
+  "findings": [
+    {
+      "finding_id": "F1",
+      "description": "Creator CR-208 (handle AetherStream) received a Q3 payout (PAY-8801) despite having a PENDING KYC verification status.",
+      "establishes": "Creator CR-208 received payout PAY-8801 while KYC status was PENDING.",
+      "hypothesis_ids": [
+        "H1"
+      ],
+      "supporting_evidence_ids": [
+        "query_sql-2-c67dd89bb7",
+        "query_sql-3-27b80a21e7",
+        "37d0e70d34350e99365976ff",
+        "457b7d89fcc59a11f03eaf48"
+      ],
+      "contradicting_evidence_ids": [],
+      "explanation": "Database records and email correspondence confirm that CR-208 received payout PAY-8801 while their kyc_status remained PENDING due to an OCR pin-code formatting mismatch.",
+      "confidence": null
+    },
+    {
+      "finding_id": "F2",
+      "description": "The gross payout amount for PAY-8801 was ₹6,00,000.0 (net ₹4,20,000.0 after a 30% platform fee of ₹1,80,000.0).",
+      "establishes": "The exact financial breakdown of payout PAY-8801.",
+      "hypothesis_ids": [
+        "H1"
+      ],
+      "supporting_evidence_ids": [
+        "query_sql-3-27b80a21e7",
+        "37d0e70d34350e99365976ff",
+        "457b7d89fcc59a11f03eaf48"
+      ],
+      "contradicting_evidence_ids": [],
+      "explanation": "Both SQL query results and email documentation verify the gross, fee, and net amounts for PAY-8801.",
+      "confidence": null
+    },
+    {
+      "finding_id": "F3",
+      "description": "The payout PAY-8801 was approved by EMP-040 (Priya Sharma, Finance Operations Lead) following an exception release request from Partnerships (Arjun Sen, EMP-031).",
+      "establishes": "Approval details and operational justification for payout PAY-8801.",
+      "hypothesis_ids": [
+        "H1"
+      ],
+      "supporting_evidence_ids": [
+        "query_sql-3-27b80a21e7",
+        "query_sql-4-4f2a8fe483",
+        "37d0e70d34350e99365976ff",
+        "457b7d89fcc59a11f03eaf48"
+      ],
+      "contradicting_evidence_ids": [],
+      "explanation": "SQL records and email confirmation from Priya Sharma (EMP-040) establish that she approved the exception payout on October 5, 2026.",
+      "confidence": null
+    }
+  ],
+  "evidence_ids": [
+    "b827658839d81a001f726c0f",
+    "78a1c819668700116fdab3ab",
+    "39e17a36e80d71a809179789",
+    "8f5e59935c158901b36a1bb9",
+    "query_sql-1-230c6abea9",
+    "query_sql-2-c67dd89bb7",
+    "query_sql-3-27b80a21e7",
+    "query_sql-4-4f2a8fe483",
+    "8198741e1dce554b3bebf515",
+    "457b7d89fcc59a11f03eaf48",
+    "37d0e70d34350e99365976ff",
+    "874381037570bca7268172ef",
+    "81b1b25a6337ad9247178ed3",
+    "8d87b8013eda70974b408f5c",
+    "ae57919fe4807109d42225c8",
+    "78d7a36e4ea7c03c466914ba",
+    "97629c562b53f9b142497408",
+    "0c9e0f3effef160d01a4e9cd",
+    "782feaa153e0d36d0a0ba478",
+    "c6eb47d5870074583024a26b",
+    "e8ebfffd1095572aceb44aeb",
+    "search_logs-1-a51355a8e7",
+    "search_logs-2-7528125b09",
+    "search_logs-3-ed2ae5a1ce",
+    "search_logs-4-e5aa595a0d",
+    "search_logs-5-0142df4cb2",
+    "search_logs-6-c908911f17",
+    "search_logs-7-29a6517f85",
+    "search_logs-8-5f6f22da62",
+    "search_logs-9-755a004466",
+    "search_logs-10-8199da9e9c",
+    "search_logs-11-f0f9c3204a",
+    "search_logs-12-4f2c983926",
+    "78159cddaccbddac3ce04bc3",
+    "bd10b56a4c9749798bfdb09c",
+    "4a4e465424b8f4bb8047342b",
+    "0f36d7daa7e7d96242a17d7c",
+    "f8fe35e38911c3bc7ca404f4",
+    "c4be16406cb3f095c6e68a75",
+    "325e859aca0232c0d1340995",
+    "da784ed32490b2470e9f64ef",
+    "d421e0151da9af0b4a58cea3",
+    "7afd37f8581b6dc1c044ce04",
+    "86724435f3a7d997706235a9",
+    "785e168ddde73e6688e4e59f",
+    "50f038e349d7096b199dec83",
+    "f19a763c6f353935976a9ee7",
+    "88d96fdabb028a659f212c5e"
+  ],
+  "evidence": [
+    {
+      "evidence_id": "b827658839d81a001f726c0f",
+      "source_type": "DOC",
+      "source_id": "Creator_Onboarding_Checklist.docx",
+      "source_ref": "Creator_Onboarding_Checklist.docx",
+      "locator": "s1",
+      "content": "| DMCA & Safety Standing Check | Zero active unresolved suspensions in channel_status or dmca_strikes | Partner Success (EMP-035, EMP-045) |\n| Gate 5 | Commercial Contract Execution | Standard 60/40 Affiliate or 70/30 Partner schedule signed (Partner_Contract_Guidelines.docx) | Partnerships / Agency Liaison |\n| Gate 6 | Technical 2FA & RTMP Provisioning | FIDO2/TOTP 2FA enabled; Mumbai RTMP ingest endpoint guide (ingest-bom-01..04) delivered | Partner Success & Support |\n\n3. KYC Pending Hold & Remediation Workflow\n\nIf Finance's OCR pipeline (PRJ-02) rejects a blurry PAN scan or flags an IFSC/beneficiary mismatch, the creator remains in kyc_status = 'PENDING' inside mwi_enterprise.db (EM-0002, EM-0004). Creator Onboarding Specialists must re-request clean documentation within 24 hours. Under no circumstances may Partnerships or Finance release a payout while kyc_status remains PENDING.\n\n4. Agency Batch Intake Protocol (`AG-01`..`AG-12`)\n\nWhen agencies submit multi-creator batches (EM-0003, EM-0025), each creator record must carry an individual countersigned monetization schedule inside the agency portal, matching agency_id, verified IFSC routing, and explicit acknowledgement of Copyright_and_DMCA_Compliance_SOP.pdf. Any requested custom ad-revenue split exceeding 70/30 exits standard onboarding and enters the VP approval queue (EMP-001).\n\n5. Post-Activation Welcome Kit & Day-7 Check-In\n\nVerify Partner/Affiliate search badge renders cleanly in Creator Directory (EM-0193).\n\nConfirm Super-Crown gifting and subscription checkout flow on a 5-minute private test stream.\n\nConduct Day-7 Partner Success onboarding sync covering PRJ-10 Creator Analytics dashboard exports and monthly payout cycle cutoffs.\n\n6. Regional Tax, PAN & GSTIN Validation Rules\n\nTo prevent bank return errors and TDS filing mismatches under Section 194J / 194O, Creator Onboarding Specialists (EMP-005, EMP-014, EMP-025) must validate the exact correspondence between legal entity name, PAN, GSTIN, and bank IFSC routing:\n\n| Document / Field | Validation Standard (`PRJ-02` OCR) | Common Rejection Reason | Remediation SLA |\n| --- | --- | --- | --- |\n| PAN Card Scan | 10-character alphanumeric PAN matches creator/agency legal name | Glare, cropped corner, or mismatched surname | 24h re-upload request (EM-0002) |\n| GSTIN Certificate | 15-digit active GSTIN (if annual turnover > ₹20L / ₹10L",
+      "text": "| DMCA & Safety Standing Check | Zero active unresolved suspensions in channel_status or dmca_strikes | Partner Success (EMP-035, EMP-045) |\n| Gate 5 | Commercial Contract Execution | Standard 60/40 Affiliate or 70/30 Partner schedule signed (Partner_Contract_Guidelines.docx) | Partnerships / Agency Liaison |\n| Gate 6 | Technical 2FA & RTMP Provisioning | FIDO2/TOTP 2FA enabled; Mumbai RTMP ingest endpoint guide (ingest-bom-01..04) delivered | Partner Success & Support |\n\n3. KYC Pending Hold & Remediation Workflow\n\nIf Finance's OCR pipeline (PRJ-02) rejects a blurry PAN scan or flags an IFSC/beneficiary mismatch, the creator remains in kyc_status = 'PENDING' inside mwi_enterprise.db (EM-0002, EM-0004). Creator Onboarding Specialists must re-request clean documentation within 24 hours. Under no circumstances may Partnerships or Finance release a payout while kyc_status remains PENDING.\n\n4. Agency Batch Intake Protocol (`AG-01`..`AG-12`)\n\nWhen agencies submit multi-creator batches (EM-0003, EM-0025), each creator record must carry an individual countersigned monetization schedule inside the agency portal, matching agency_id, verified IFSC routing, and explicit acknowledgement of Copyright_and_DMCA_Compliance_SOP.pdf. Any requested custom ad-revenue split exceeding 70/30 exits standard onboarding and enters the VP approval queue (EMP-001).\n\n5. Post-Activation Welcome Kit & Day-7 Check-In\n\nVerify Partner/Affiliate search badge renders cleanly in Creator Directory (EM-0193).\n\nConfirm Super-Crown gifting and subscription checkout flow on a 5-minute private test stream.\n\nConduct Day-7 Partner Success onboarding sync covering PRJ-10 Creator Analytics dashboard exports and monthly payout cycle cutoffs.\n\n6. Regional Tax, PAN & GSTIN Validation Rules\n\nTo prevent bank return errors and TDS filing mismatches under Section 194J / 194O, Creator Onboarding Specialists (EMP-005, EMP-014, EMP-025) must validate the exact correspondence between legal entity name, PAN, GSTIN, and bank IFSC routing:\n\n| Document / Field | Validation Standard (`PRJ-02` OCR) | Common Rejection Reason | Remediation SLA |\n| --- | --- | --- | --- |\n| PAN Card Scan | 10-character alphanumeric PAN matches creator/agency legal name | Glare, cropped corner, or mismatched surname | 24h re-upload request (EM-0002) |\n| GSTIN Certificate | 15-digit active GSTIN (if annual turnover > ₹20L / ₹10L",
+      "citation": "[DOC: Creator_Onboarding_Checklist.docx#s1]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.1003009847754303,
+      "metadata": {
+        "author": "python-docx",
+        "chunk_index": 1,
+        "has_tables": true,
+        "heading": "",
+        "heading_level": 0,
+        "heading_path": [],
+        "locator": "s1",
+        "section_index": 1,
+        "source_id": "Creator_Onboarding_Checklist.docx",
+        "source_ref": "Creator_Onboarding_Checklist.docx",
+        "source_type": "DOCX",
+        "table_count": 4,
+        "token_count": 500,
+        "total_chunks_in_unit": 3,
+        "total_sections": 1,
+        "chunk_id": "d8789e851b00bb2c4bca2685",
+        "timestamp": null,
+        "source_format": "DOCX",
+        "dense_rank": 1,
+        "sparse_rank": 10,
+        "rrf_score": 0.1003009847754303
+      }
+    },
+    {
+      "evidence_id": "78a1c819668700116fdab3ab",
+      "source_type": "DOC",
+      "source_id": "MWI_Creator_Monetization_Policy_v4.pdf",
+      "source_ref": "MWI_Creator_Monetization_Policy_v4.pdf",
+      "locator": "p3",
+      "content": "Technical Account Manager and HDFC Corporate nodal desk.\n6. Policy Exceptions, Audit Trail, and Enforcement\nAll payout approvals, approved_by employee identifiers, and paid_at UTC timestamps are permanently recorded in\nmwi_enterprise.db . Quarterly compliance audits conducted by Finance Operations and Legal Compliance sample\n100% of Partner payouts above ₹1,00,000 to confirm that watch_hours_q3 >= 10000 and kyc_status = 'VERIFIED'\nat the exact timestamp of disbursement.\nEmployees found circumventing KYC verification gates or falsifying onboarding readiness confirmations are subject\nto revocation of payout-approve or partner-contract permissions and formal disciplinary proceedings under the\nEmployee Handbook.\n\n| Payout Status | Operational Definition | Settlement Action Permitted |\n| --- | --- | --- |\n| PENDING | Accrued cycle earnings awaiting KYC clearance, bank mandate validation, or batch cutoff. | Hold in nodal escrow; do not remit. |\n| FROZEN | Disbursement blocked by Trust & Safety anti-fraud circuit breaker, HDFC AML alert, or Legal hold. | Hard block; requires dual Finance + T&S clearance. |\n| PAID | Verified settlement approved by Finance Operations (EMP-040 or authorized delegate) and remitted via UPI/IMPS/RTGS. | Finalized; immutable ledger entry. |",
+      "text": "Technical Account Manager and HDFC Corporate nodal desk.\n6. Policy Exceptions, Audit Trail, and Enforcement\nAll payout approvals, approved_by employee identifiers, and paid_at UTC timestamps are permanently recorded in\nmwi_enterprise.db . Quarterly compliance audits conducted by Finance Operations and Legal Compliance sample\n100% of Partner payouts above ₹1,00,000 to confirm that watch_hours_q3 >= 10000 and kyc_status = 'VERIFIED'\nat the exact timestamp of disbursement.\nEmployees found circumventing KYC verification gates or falsifying onboarding readiness confirmations are subject\nto revocation of payout-approve or partner-contract permissions and formal disciplinary proceedings under the\nEmployee Handbook.\n\n| Payout Status | Operational Definition | Settlement Action Permitted |\n| --- | --- | --- |\n| PENDING | Accrued cycle earnings awaiting KYC clearance, bank mandate validation, or batch cutoff. | Hold in nodal escrow; do not remit. |\n| FROZEN | Disbursement blocked by Trust & Safety anti-fraud circuit breaker, HDFC AML alert, or Legal hold. | Hard block; requires dual Finance + T&S clearance. |\n| PAID | Verified settlement approved by Finance Operations (EMP-040 or authorized delegate) and remitted via UPI/IMPS/RTGS. | Finalized; immutable ledger entry. |",
+      "citation": "[DOC: MWI_Creator_Monetization_Policy_v4.pdf#p3]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.09615509045609415,
+      "metadata": {
+        "chunk_index": 1,
+        "has_tables": true,
+        "locator": "p3",
+        "page_number": 3,
+        "source_id": "MWI_Creator_Monetization_Policy_v4.pdf",
+        "source_ref": "MWI_Creator_Monetization_Policy_v4.pdf",
+        "source_type": "PDF",
+        "table_count": 1,
+        "title": "MWI_Creator_Monetization_Policy_v4",
+        "token_count": 239,
+        "total_chunks_in_unit": 2,
+        "total_pages": 4,
+        "chunk_id": "78a1c819668700116fdab3ab",
+        "timestamp": null,
+        "source_format": "PDF",
+        "dense_rank": 7,
+        "sparse_rank": 1,
+        "rrf_score": 0.09615509045609415
+      }
+    },
+    {
+      "evidence_id": "39e17a36e80d71a809179789",
+      "source_type": "DOC",
+      "source_id": "Q3_2026_Financial_Summary.pdf",
+      "source_ref": "Q3_2026_Financial_Summary.pdf",
+      "locator": "p1",
+      "content": "MWI Pvt. Ltd. | FIN-RPT-2026Q3 (v1.2-final)\nInternal - Confidential Financial Report\nPage 1 of 3\nEffective: 2026-10-12 | Media Wave Interactive Pvt. Ltd. (mwi.in)\nMedia Wave Interactive Pvt. Ltd. (MWI) • Finance Operations\nQ3 2026 Financial & Creator Settlement Summary\nAudited Q3 Platform Watch Hours, Creator Payout Reconciliation (Jul–Sep 2026), Unit Economics & Q4 Outlook\nDocument ID\nFIN-RPT-2026Q3\nVersion\nv1.2-final\nEffective Date\n2026-10-12\nClassification\nInternal - Confidential Financial Report\nDocument\nOwner\nPriya Sharma (EMP-040), Finance\nOperations Lead\nApproved By\nSiddharth Kapoor (EMP-001) & Meera\nKrishnan (EMP-002)\n1. Executive Financial Highlights (July 1 – September 30, 2026)\nMedia Wave Interactive Pvt. Ltd. (\"MWI\") closed Q3 2026 with accelerating creator monetization scale, disciplined\ncloud infrastructure margins, and timely monthly payout cycles. Aggregate platform watch hours across the\nmonitored 120-creator cohort reached 1,140,528 hours in Q3 2026—representing 34% quarter-over-quarter\ngrowth compared to Q2 2026 ( EM-0103 ).\nAcross July, August, and September 2026, Finance Operations cleared 139 settled ( PAID ) creator disbursements\ntotaling ₹1,26,26,000 gross creator earnings, retaining ₹43,06,100 in platform fees and disbursing ₹83,19,900\nnet INR directly to verified Partner and Affiliate bank accounts prior to TDS reconciliation.\n2. Q3 2026 Creator Disbursement Reconciliation ( payouts Ledger)\nThe following table reconciles monthly Q3 PAID disbursements executed by Finance Operations ( EMP-040 ) and\nPayroll Associates ( EMP-017 , EMP-037 , EMP-047 ) against the authoritative mwi_enterprise.db payouts ledger:\nSettlement Month\nCleared Payouts\n( PAID )\nGross Earnings\n(INR)\nPlatform Fee Retained\n(INR)\nNet Disbursed\n(INR)\nJuly 2026 ( 2026-07 )\n33\n₹23,73,000.00\n₹8,66,700.00\n₹15,06,300.00\nAugust 2026 ( 2026-\n08 )\n49\n₹42,73,000.00\n₹14,37,400.00\n₹28,35,600.00\nSeptember 2026\n( 2026-09 )\n57\n₹59,80,000.00\n₹20,02,000.00\n₹39,78,000.00\nTotal Q3 2026 ( PAID )\n139\n₹1,26,26,000.00\n₹43,06,100.00",
+      "text": "MWI Pvt. Ltd. | FIN-RPT-2026Q3 (v1.2-final)\nInternal - Confidential Financial Report\nPage 1 of 3\nEffective: 2026-10-12 | Media Wave Interactive Pvt. Ltd. (mwi.in)\nMedia Wave Interactive Pvt. Ltd. (MWI) • Finance Operations\nQ3 2026 Financial & Creator Settlement Summary\nAudited Q3 Platform Watch Hours, Creator Payout Reconciliation (Jul–Sep 2026), Unit Economics & Q4 Outlook\nDocument ID\nFIN-RPT-2026Q3\nVersion\nv1.2-final\nEffective Date\n2026-10-12\nClassification\nInternal - Confidential Financial Report\nDocument\nOwner\nPriya Sharma (EMP-040), Finance\nOperations Lead\nApproved By\nSiddharth Kapoor (EMP-001) & Meera\nKrishnan (EMP-002)\n1. Executive Financial Highlights (July 1 – September 30, 2026)\nMedia Wave Interactive Pvt. Ltd. (\"MWI\") closed Q3 2026 with accelerating creator monetization scale, disciplined\ncloud infrastructure margins, and timely monthly payout cycles. Aggregate platform watch hours across the\nmonitored 120-creator cohort reached 1,140,528 hours in Q3 2026—representing 34% quarter-over-quarter\ngrowth compared to Q2 2026 ( EM-0103 ).\nAcross July, August, and September 2026, Finance Operations cleared 139 settled ( PAID ) creator disbursements\ntotaling ₹1,26,26,000 gross creator earnings, retaining ₹43,06,100 in platform fees and disbursing ₹83,19,900\nnet INR directly to verified Partner and Affiliate bank accounts prior to TDS reconciliation.\n2. Q3 2026 Creator Disbursement Reconciliation ( payouts Ledger)\nThe following table reconciles monthly Q3 PAID disbursements executed by Finance Operations ( EMP-040 ) and\nPayroll Associates ( EMP-017 , EMP-037 , EMP-047 ) against the authoritative mwi_enterprise.db payouts ledger:\nSettlement Month\nCleared Payouts\n( PAID )\nGross Earnings\n(INR)\nPlatform Fee Retained\n(INR)\nNet Disbursed\n(INR)\nJuly 2026 ( 2026-07 )\n33\n₹23,73,000.00\n₹8,66,700.00\n₹15,06,300.00\nAugust 2026 ( 2026-\n08 )\n49\n₹42,73,000.00\n₹14,37,400.00\n₹28,35,600.00\nSeptember 2026\n( 2026-09 )\n57\n₹59,80,000.00\n₹20,02,000.00\n₹39,78,000.00\nTotal Q3 2026 ( PAID )\n139\n₹1,26,26,000.00\n₹43,06,100.00",
+      "citation": "[DOC: Q3_2026_Financial_Summary.pdf#p1]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.09334976924565651,
+      "metadata": {
+        "chunk_index": 0,
+        "has_tables": true,
+        "locator": "p1",
+        "page_number": 1,
+        "source_id": "Q3_2026_Financial_Summary.pdf",
+        "source_ref": "Q3_2026_Financial_Summary.pdf",
+        "source_type": "PDF",
+        "table_count": 3,
+        "title": "Q3_2026_Financial_Summary",
+        "token_count": 493,
+        "total_chunks_in_unit": 3,
+        "total_pages": 3,
+        "chunk_id": "39e17a36e80d71a809179789",
+        "timestamp": null,
+        "source_format": "PDF",
+        "dense_rank": 16,
+        "sparse_rank": 1,
+        "rrf_score": 0.09334976924565651
+      }
+    },
+    {
+      "evidence_id": "8f5e59935c158901b36a1bb9",
+      "source_type": "DOC",
+      "source_id": "Q3_2026_Financial_Summary.pdf",
+      "source_ref": "Q3_2026_Financial_Summary.pdf",
+      "locator": "p2",
+      "content": "MWI Pvt. Ltd. | FIN-RPT-2026Q3 (v1.2-final)\nInternal - Confidential Financial Report\nPage 2 of 3\nEffective: 2026-10-12 | Media Wave Interactive Pvt. Ltd. (mwi.in)\n3. Creator Cohort & Watch-Hour Distribution\nCreator Tier\nActive Creators in\nCohort\nTotal Q3 Watch\nHours\nShare of Total Watch\nHours\nStandard Split\nPartner\n31\n786,797\n68.99%\n70% Creator / 30%\nMWI\nAffiliate\n49\n314,027\n27.53%\n60% Creator / 40%\nMWI\nStandard\n40\n39,704\n3.48%\nNon-monetized\nTotal Cohort\n120\n1,140,528\n100.00%\n—\nTop Q3 Partner channels included AetherStream ( CR-208 , 48,200 watch hours), NeonKnight ( CR-409 , 31,500 watch\nhours), PixelQueen ( CR-715 , 27,600 watch hours), and VortexPlays ( CR-512 , 22,900 watch hours). Finance notes that\nCR-208 remained flagged for KYC OCR completion prior to October Q3-close batch release under\nMWI_Creator_Monetization_Policy_v4.pdf .\n4. Contracted Talent Agency Commission Roster ( AG-01– AG-12)\nTwelve contracted talent management agencies supported Q3 creator onboarding and roster billing ( SAC 998361 ,\n18% GST, TDS under Section 194J/194O):\nAgency ID\nAgency Name\nContracted\nCommission %\nBilling Contact\nAG-01\nApex Creators Guild\n12.0%\npartners@apexcreators.in\nAG-02\nPixelEdge Talent\n15.0%\nops@pixeledge.in\nAG-03\nDeccan Esports Network\n10.0%\nhello@deccanesports.in\nAG-04\nVanguard Creator Management\n18.0%\ncontracts@vanguardcm.in\nAG-05 .. AG-\n08\nIndus Digital, Kaveri Stream, Horizon\nGaming, Zenith Broadcast\n12.0% – 15.0%\nVerified GSTIN on file\nAG-09\nNovaTalent Agency\n15.0%\nrajiv@novatalent.in\nAG-10 .. AG-\n12\nSaffron Wave, MetroPulse, AstraNext\nManagement\n11.0% – 14.5%\nOnboarded Jul–Aug 2026\n5. Virtual Currency, Infrastructure COGS & Q4 Guidance\nMWI Gems & Super-Crown Mix: MWI Gems purchase volume expanded steadily across Tier-2 Indian cities\n(Jaipur, Kochi, Chandigarh, Pune, Lucknow) via UPI rails, maintaining a Q3 chargeback dispute rate below 0.20%\n( SL-0165 ).\nCloud Hosting & CDN COGS: Combined StreamCDN Network Solutions edge bandwidth and Mumbai\nCloudHost ( MWI-PROD-IN-01 ) Kubernetes/GPU transcoding spend remained within Q3 budget forecasts; PRJ-14",
+      "text": "MWI Pvt. Ltd. | FIN-RPT-2026Q3 (v1.2-final)\nInternal - Confidential Financial Report\nPage 2 of 3\nEffective: 2026-10-12 | Media Wave Interactive Pvt. Ltd. (mwi.in)\n3. Creator Cohort & Watch-Hour Distribution\nCreator Tier\nActive Creators in\nCohort\nTotal Q3 Watch\nHours\nShare of Total Watch\nHours\nStandard Split\nPartner\n31\n786,797\n68.99%\n70% Creator / 30%\nMWI\nAffiliate\n49\n314,027\n27.53%\n60% Creator / 40%\nMWI\nStandard\n40\n39,704\n3.48%\nNon-monetized\nTotal Cohort\n120\n1,140,528\n100.00%\n—\nTop Q3 Partner channels included AetherStream ( CR-208 , 48,200 watch hours), NeonKnight ( CR-409 , 31,500 watch\nhours), PixelQueen ( CR-715 , 27,600 watch hours), and VortexPlays ( CR-512 , 22,900 watch hours). Finance notes that\nCR-208 remained flagged for KYC OCR completion prior to October Q3-close batch release under\nMWI_Creator_Monetization_Policy_v4.pdf .\n4. Contracted Talent Agency Commission Roster ( AG-01– AG-12)\nTwelve contracted talent management agencies supported Q3 creator onboarding and roster billing ( SAC 998361 ,\n18% GST, TDS under Section 194J/194O):\nAgency ID\nAgency Name\nContracted\nCommission %\nBilling Contact\nAG-01\nApex Creators Guild\n12.0%\npartners@apexcreators.in\nAG-02\nPixelEdge Talent\n15.0%\nops@pixeledge.in\nAG-03\nDeccan Esports Network\n10.0%\nhello@deccanesports.in\nAG-04\nVanguard Creator Management\n18.0%\ncontracts@vanguardcm.in\nAG-05 .. AG-\n08\nIndus Digital, Kaveri Stream, Horizon\nGaming, Zenith Broadcast\n12.0% – 15.0%\nVerified GSTIN on file\nAG-09\nNovaTalent Agency\n15.0%\nrajiv@novatalent.in\nAG-10 .. AG-\n12\nSaffron Wave, MetroPulse, AstraNext\nManagement\n11.0% – 14.5%\nOnboarded Jul–Aug 2026\n5. Virtual Currency, Infrastructure COGS & Q4 Guidance\nMWI Gems & Super-Crown Mix: MWI Gems purchase volume expanded steadily across Tier-2 Indian cities\n(Jaipur, Kochi, Chandigarh, Pune, Lucknow) via UPI rails, maintaining a Q3 chargeback dispute rate below 0.20%\n( SL-0165 ).\nCloud Hosting & CDN COGS: Combined StreamCDN Network Solutions edge bandwidth and Mumbai\nCloudHost ( MWI-PROD-IN-01 ) Kubernetes/GPU transcoding spend remained within Q3 budget forecasts; PRJ-14",
+      "citation": "[DOC: Q3_2026_Financial_Summary.pdf#p2]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.08950225735920392,
+      "metadata": {
+        "chunk_index": 0,
+        "has_tables": true,
+        "locator": "p2",
+        "page_number": 2,
+        "source_id": "Q3_2026_Financial_Summary.pdf",
+        "source_ref": "Q3_2026_Financial_Summary.pdf",
+        "source_type": "PDF",
+        "table_count": 4,
+        "title": "Q3_2026_Financial_Summary",
+        "token_count": 500,
+        "total_chunks_in_unit": 2,
+        "total_pages": 3,
+        "chunk_id": "8f5e59935c158901b36a1bb9",
+        "timestamp": null,
+        "source_format": "PDF",
+        "dense_rank": 9,
+        "sparse_rank": 11,
+        "rrf_score": 0.08950225735920392
+      }
+    },
+    {
+      "evidence_id": "query_sql-1-230c6abea9",
+      "source_type": "sql",
+      "source_id": "[SQL: channel_status:CR-208]",
+      "source_ref": "[SQL: channel_status:CR-208]",
+      "locator": "[SQL: channel_status:CR-208]",
+      "content": "creator_id=CR-208",
+      "text": "creator_id=CR-208",
+      "citation": "[SQL: channel_status:CR-208]",
+      "timestamp": null,
+      "entities": [],
+      "score": 1.0,
+      "metadata": {
+        "tool_name": "query_sql",
+        "table": "channel_status",
+        "primary_key": "CR-208",
+        "query": "Which creator received a major Q3 payout despite failing mandatory onboarding requirements? How much was paid, and who approved it?",
+        "sql": "",
+        "simulated": false
+      }
+    },
+    {
+      "evidence_id": "query_sql-2-c67dd89bb7",
+      "source_type": "sql",
+      "source_id": "[SQL: creators:CR-208]",
+      "source_ref": "[SQL: creators:CR-208]",
+      "locator": "[SQL: creators:CR-208]",
+      "content": "creator_id=CR-208, handle=AetherStream, tier=Partner, watch_hours_q3=48200, kyc_status=PENDING, ad_split_pct=70",
+      "text": "creator_id=CR-208, handle=AetherStream, tier=Partner, watch_hours_q3=48200, kyc_status=PENDING, ad_split_pct=70",
+      "citation": "[SQL: creators:CR-208]",
+      "timestamp": null,
+      "entities": [],
+      "score": 1.0,
+      "metadata": {
+        "tool_name": "query_sql",
+        "table": "creators",
+        "primary_key": "CR-208",
+        "query": "Which creator received a major Q3 payout despite failing mandatory onboarding requirements? How much was paid, and who approved it?",
+        "sql": "",
+        "simulated": false
+      }
+    },
+    {
+      "evidence_id": "query_sql-3-27b80a21e7",
+      "source_type": "sql",
+      "source_id": "[SQL: payouts:PAY-8801]",
+      "source_ref": "[SQL: payouts:PAY-8801]",
+      "locator": "[SQL: payouts:PAY-8801]",
+      "content": "payout_id=PAY-8801, creator_id=CR-208, gross_inr=600000.0, platform_fee_inr=180000.0, net_inr=420000.0, status=PAID, approved_by=EMP-040, paid_at=2026-10-05T10:00:00Z",
+      "text": "payout_id=PAY-8801, creator_id=CR-208, gross_inr=600000.0, platform_fee_inr=180000.0, net_inr=420000.0, status=PAID, approved_by=EMP-040, paid_at=2026-10-05T10:00:00Z",
+      "citation": "[SQL: payouts:PAY-8801]",
+      "timestamp": null,
+      "entities": [],
+      "score": 1.0,
+      "metadata": {
+        "tool_name": "query_sql",
+        "table": "payouts",
+        "primary_key": "PAY-8801",
+        "query": "Which creator received a major Q3 payout despite failing mandatory onboarding requirements? How much was paid, and who approved it?",
+        "sql": "",
+        "simulated": false
+      }
+    },
+    {
+      "evidence_id": "query_sql-4-4f2a8fe483",
+      "source_type": "sql",
+      "source_id": "[SQL: employees:EMP-040]",
+      "source_ref": "[SQL: employees:EMP-040]",
+      "locator": "[SQL: employees:EMP-040]",
+      "content": "emp_id=EMP-040, name=Priya Sharma, role=Finance Operations Lead, department=Finance, email=priya.sharma@mwi.in, workstation_ip=10.42.7.40",
+      "text": "emp_id=EMP-040, name=Priya Sharma, role=Finance Operations Lead, department=Finance, email=priya.sharma@mwi.in, workstation_ip=10.42.7.40",
+      "citation": "[SQL: employees:EMP-040]",
+      "timestamp": null,
+      "entities": [],
+      "score": 1.0,
+      "metadata": {
+        "tool_name": "query_sql",
+        "table": "employees",
+        "primary_key": "EMP-040",
+        "query": "Select all columns from employees table where emp_id = 'EMP-040'",
+        "sql": "",
+        "simulated": false
+      }
+    },
+    {
+      "evidence_id": "8198741e1dce554b3bebf515",
+      "source_type": "SLACK",
+      "source_id": "SL-0196",
+      "source_ref": "SL-0196",
+      "locator": "",
+      "content": "[#CH-06 | 2026-10-05T11:30:00Z] U-005: uh wait — saw PAY-8801 (`4,20,000` INR net) just went PAID for CR-208 (AetherStream), did his KYC finally verify?",
+      "text": "[#CH-06 | 2026-10-05T11:30:00Z] U-005: uh wait — saw PAY-8801 (`4,20,000` INR net) just went PAID for CR-208 (AetherStream), did his KYC finally verify?",
+      "citation": "[SLACK: SL-0196]",
+      "timestamp": "2026-10-05T11:30:00Z",
+      "entities": [],
+      "score": 0.08524590163934427,
+      "metadata": {
+        "anchor_message_id": "SL-0196",
+        "channel_id": "CH-06",
+        "channel_name": "CH-06",
+        "chunk_index": 0,
+        "context": "[#CH-06 | 2026-10-05T11:35:00Z] U-017: hmm Finance pushed top Q3 creator payouts early this morning, Priya approved PAY-8801 in the rush batch — looks like KYC still says PENDING in DB tho\n[#CH-06 | 2026-10-05T11:40:00Z] U-001: whoa hold on, make sure someone chases AetherStream for that verified KYC doc ASAP so audit doesn't flag us",
+        "locator": "",
+        "message_id": "SL-0196",
+        "slack_context_window": 2,
+        "source_id": "messages.json",
+        "source_ref": "SL-0196",
+        "source_type": "SLACK",
+        "thread_id": "2026-10-05T11:30:00Z",
+        "timestamp": "2026-10-05T11:30:00Z",
+        "token_count": 55,
+        "total_chunks_in_unit": 1,
+        "user_id": "U-005",
+        "user_name": "U-005",
+        "window_message_count": 3,
+        "chunk_id": "8198741e1dce554b3bebf515",
+        "dense_rank": 1,
+        "sparse_rank": 1,
+        "rrf_score": 0.08524590163934427
+      }
+    },
+    {
+      "evidence_id": "457b7d89fcc59a11f03eaf48",
+      "source_type": "EMAIL",
+      "source_id": "EM-0014",
+      "source_ref": "EM-0014",
+      "locator": "",
+      "content": "Subject: Re: Q3 Partner Payout Batch — Exception Release for CR-208 (AetherStream)\nFrom: priya.sharma@mwi.in\nTo: arjun.sen@mwi.in\nCc: karthik.shukla@mwi.in\nDate: 2026-10-05T10:05:00Z\n\nHi Arjun,\n\nConfirming that Finance Operations has released the Q3 Partner disbursement for AetherStream (CR-208) as an exceptional batch item at 2026-10-05T10:00:00Z under payout reference PAY-8801.\n\nSettlement breakdown recorded in the payouts ledger:\n- Creator: CR-208 (AetherStream) | Tier: Partner | KYC Status at Disbursement: PENDING\n- Gross Earnings: INR 6,00,000.00\n- Platform Fee (30%): INR 1,80,000.00\n- Net Amount Disbursed: INR 4,20,000.00 (Approved by EMP-040)\n\nPlease note that per MWI_Creator_Monetization_Policy_v4, all Partner disbursements normally require VERIFIED KYC prior to release. Karthik and I kept all other unverified accounts on PENDING/FROZEN hold for this cycle, so please follow up with CR-208 directly to ensure their OCR verification clears to VERIFIED well before the November settlement window opens.\n\nWe have also annotated PAY-8801 in our Q3 audit working papers noting Partnerships' retention request and AetherStream's 48,200 Q3 watch hours so external auditors have clear context when reviewing quarterly Partner disbursements.\n\nBest regards,\nPriya Sharma (EMP-040)\nFinance Operations Lead, Finance\nMedia Wave Interactive Pvt. Ltd. (mwi.in) | priya.sharma@mwi.in",
+      "text": "Subject: Re: Q3 Partner Payout Batch — Exception Release for CR-208 (AetherStream)\nFrom: priya.sharma@mwi.in\nTo: arjun.sen@mwi.in\nCc: karthik.shukla@mwi.in\nDate: 2026-10-05T10:05:00Z\n\nHi Arjun,\n\nConfirming that Finance Operations has released the Q3 Partner disbursement for AetherStream (CR-208) as an exceptional batch item at 2026-10-05T10:00:00Z under payout reference PAY-8801.\n\nSettlement breakdown recorded in the payouts ledger:\n- Creator: CR-208 (AetherStream) | Tier: Partner | KYC Status at Disbursement: PENDING\n- Gross Earnings: INR 6,00,000.00\n- Platform Fee (30%): INR 1,80,000.00\n- Net Amount Disbursed: INR 4,20,000.00 (Approved by EMP-040)\n\nPlease note that per MWI_Creator_Monetization_Policy_v4, all Partner disbursements normally require VERIFIED KYC prior to release. Karthik and I kept all other unverified accounts on PENDING/FROZEN hold for this cycle, so please follow up with CR-208 directly to ensure their OCR verification clears to VERIFIED well before the November settlement window opens.\n\nWe have also annotated PAY-8801 in our Q3 audit working papers noting Partnerships' retention request and AetherStream's 48,200 Q3 watch hours so external auditors have clear context when reviewing quarterly Partner disbursements.\n\nBest regards,\nPriya Sharma (EMP-040)\nFinance Operations Lead, Finance\nMedia Wave Interactive Pvt. Ltd. (mwi.in) | priya.sharma@mwi.in",
+      "citation": "[EMAIL: EM-0014]",
+      "timestamp": "2026-10-05T10:05:00Z",
+      "entities": [],
+      "score": 0.08387096774193549,
+      "metadata": {
+        "attachments": [],
+        "cc": [
+          "karthik.shukla@mwi.in"
+        ],
+        "chunk_index": 0,
+        "email_id": "EM-0014",
+        "locator": "",
+        "recipients": [
+          "arjun.sen@mwi.in"
+        ],
+        "sender": "priya.sharma@mwi.in",
+        "source_id": "emails.json",
+        "source_ref": "EM-0014",
+        "source_type": "EMAIL",
+        "subject": "Re: Q3 Partner Payout Batch — Exception Release for CR-208 (AetherStream)",
+        "thread_id": "THR-0004",
+        "timestamp": "2026-10-05T10:05:00Z",
+        "token_count": 308,
+        "total_chunks_in_unit": 1,
+        "chunk_id": "457b7d89fcc59a11f03eaf48",
+        "dense_rank": 2,
+        "sparse_rank": 2,
+        "rrf_score": 0.08387096774193549
+      }
+    },
+    {
+      "evidence_id": "37d0e70d34350e99365976ff",
+      "source_type": "EMAIL",
+      "source_id": "EM-0013",
+      "source_ref": "EM-0013",
+      "locator": "",
+      "content": "Subject: Q3 Partner Payout Batch — Exception Release for CR-208 (AetherStream)\nFrom: arjun.sen@mwi.in\nTo: priya.sharma@mwi.in\nCc: karthik.shukla@mwi.in\nDate: 2026-10-05T09:15:00Z\n\nHi Priya,\n\nAhead of today's 10:00 UTC Q3 Partner disbursement batch, I am writing to request an operational release for AetherStream (CR-208). AetherStream is an independent Partner-tier creator (no external talent agency) who logged 48,200 watch hours in Q3, comfortably exceeding the 10,000 watch-hour Partner threshold and ranking as our highest-earning creator for the quarter.\n\nTheir KYC verification status is currently sitting in PENDING inside the creator database because our automated OCR pipeline (PRJ-02) flagged a minor pin-code formatting mismatch between their PAN record and bank passbook scan. Partnerships has already requested a fresh PDF upload from the creator, and delaying their quarterly earnings could hurt retention right before our Diwali campaign rollout.\n\nCould Finance include CR-208 in the October 5 payout run at their standard 70/30 Partner split (gross INR 6,00,000, 30% platform fee INR 1,80,000, net INR 4,20,000) while we close the remaining verification step this week?\n\nBest regards,\nArjun Sen (EMP-031)\nSenior Account Manager, Partnerships\nMedia Wave Interactive Pvt. Ltd. (mwi.in) | arjun.sen@mwi.in",
+      "text": "Subject: Q3 Partner Payout Batch — Exception Release for CR-208 (AetherStream)\nFrom: arjun.sen@mwi.in\nTo: priya.sharma@mwi.in\nCc: karthik.shukla@mwi.in\nDate: 2026-10-05T09:15:00Z\n\nHi Priya,\n\nAhead of today's 10:00 UTC Q3 Partner disbursement batch, I am writing to request an operational release for AetherStream (CR-208). AetherStream is an independent Partner-tier creator (no external talent agency) who logged 48,200 watch hours in Q3, comfortably exceeding the 10,000 watch-hour Partner threshold and ranking as our highest-earning creator for the quarter.\n\nTheir KYC verification status is currently sitting in PENDING inside the creator database because our automated OCR pipeline (PRJ-02) flagged a minor pin-code formatting mismatch between their PAN record and bank passbook scan. Partnerships has already requested a fresh PDF upload from the creator, and delaying their quarterly earnings could hurt retention right before our Diwali campaign rollout.\n\nCould Finance include CR-208 in the October 5 payout run at their standard 70/30 Partner split (gross INR 6,00,000, 30% platform fee INR 1,80,000, net INR 4,20,000) while we close the remaining verification step this week?\n\nBest regards,\nArjun Sen (EMP-031)\nSenior Account Manager, Partnerships\nMedia Wave Interactive Pvt. Ltd. (mwi.in) | arjun.sen@mwi.in",
+      "citation": "[EMAIL: EM-0013]",
+      "timestamp": "2026-10-05T09:15:00Z",
+      "entities": [],
+      "score": 0.08189484126984126,
+      "metadata": {
+        "attachments": [],
+        "cc": [
+          "karthik.shukla@mwi.in"
+        ],
+        "chunk_index": 0,
+        "email_id": "EM-0013",
+        "locator": "",
+        "recipients": [
+          "priya.sharma@mwi.in"
+        ],
+        "sender": "arjun.sen@mwi.in",
+        "source_id": "emails.json",
+        "source_ref": "EM-0013",
+        "source_type": "EMAIL",
+        "subject": "Q3 Partner Payout Batch — Exception Release for CR-208 (AetherStream)",
+        "thread_id": "THR-0004",
+        "timestamp": "2026-10-05T09:15:00Z",
+        "token_count": 294,
+        "total_chunks_in_unit": 1,
+        "chunk_id": "37d0e70d34350e99365976ff",
+        "dense_rank": 3,
+        "sparse_rank": 4,
+        "rrf_score": 0.08189484126984126
+      }
+    },
+    {
+      "evidence_id": "874381037570bca7268172ef",
+      "source_type": "SLACK",
+      "source_id": "SL-0159",
+      "source_ref": "SL-0159",
+      "locator": "",
+      "content": "[#CH-06 | 2026-09-19T12:14:00Z] U-005: wait isn't AetherStream's KYC status still sitting in PENDING because of that blurry PAN upload?",
+      "text": "[#CH-06 | 2026-09-19T12:14:00Z] U-005: wait isn't AetherStream's KYC status still sitting in PENDING because of that blurry PAN upload?",
+      "citation": "[SLACK: SL-0159]",
+      "timestamp": "2026-09-19T12:14:00Z",
+      "entities": [],
+      "score": 0.07785938050701191,
+      "metadata": {
+        "anchor_message_id": "SL-0159",
+        "channel_id": "CH-06",
+        "channel_name": "CH-06",
+        "chunk_index": 0,
+        "context": "[#CH-06 | 2026-09-19T12:10:00Z] U-014: checking Q3 Partner eligibility list: CR-208 (AetherStream) is top of the leaderboard at ~48k watch hours!\n[#CH-06 | 2026-09-19T12:18:00Z] U-014: yeah poked him twice already, hope it clears before Oct payout batch",
+        "locator": "",
+        "message_id": "SL-0159",
+        "slack_context_window": 2,
+        "source_id": "messages.json",
+        "source_ref": "SL-0159",
+        "source_type": "SLACK",
+        "thread_id": "2026-09-19T12:10:00Z",
+        "timestamp": "2026-09-19T12:14:00Z",
+        "token_count": 40,
+        "total_chunks_in_unit": 1,
+        "user_id": "U-005",
+        "user_name": "U-005",
+        "window_message_count": 3,
+        "chunk_id": "874381037570bca7268172ef",
+        "dense_rank": 5,
+        "sparse_rank": 7,
+        "rrf_score": 0.07785938050701191
+      }
+    },
+    {
+      "evidence_id": "81b1b25a6337ad9247178ed3",
+      "source_type": "SLACK",
+      "source_id": "SL-0158",
+      "source_ref": "SL-0158",
+      "locator": "",
+      "content": "[#CH-06 | 2026-09-19T12:10:00Z] U-014: checking Q3 Partner eligibility list: CR-208 (AetherStream) is top of the leaderboard at ~48k watch hours!",
+      "text": "[#CH-06 | 2026-09-19T12:10:00Z] U-014: checking Q3 Partner eligibility list: CR-208 (AetherStream) is top of the leaderboard at ~48k watch hours!",
+      "citation": "[SLACK: SL-0158]",
+      "timestamp": "2026-09-19T12:10:00Z",
+      "entities": [],
+      "score": 0.07757995325930107,
+      "metadata": {
+        "anchor_message_id": "SL-0158",
+        "channel_id": "CH-06",
+        "channel_name": "CH-06",
+        "chunk_index": 0,
+        "context": "[#CH-06 | 2026-09-19T12:14:00Z] U-005: wait isn't AetherStream's KYC status still sitting in PENDING because of that blurry PAN upload?\n[#CH-06 | 2026-09-19T12:18:00Z] U-014: yeah poked him twice already, hope it clears before Oct payout batch",
+        "locator": "",
+        "message_id": "SL-0158",
+        "slack_context_window": 2,
+        "source_id": "messages.json",
+        "source_ref": "SL-0158",
+        "source_type": "SLACK",
+        "thread_id": "2026-09-19T12:10:00Z",
+        "timestamp": "2026-09-19T12:10:00Z",
+        "token_count": 43,
+        "total_chunks_in_unit": 1,
+        "user_id": "U-014",
+        "user_name": "U-014",
+        "window_message_count": 3,
+        "chunk_id": "81b1b25a6337ad9247178ed3",
+        "dense_rank": 4,
+        "sparse_rank": 3,
+        "rrf_score": 0.07757995325930107
+      }
+    },
+    {
+      "evidence_id": "8d87b8013eda70974b408f5c",
+      "source_type": "SLACK",
+      "source_id": "SL-0198",
+      "source_ref": "SL-0198",
+      "locator": "",
+      "content": "[#CH-06 | 2026-10-05T11:40:00Z] U-001: whoa hold on, make sure someone chases AetherStream for that verified KYC doc ASAP so audit doesn't flag us",
+      "text": "[#CH-06 | 2026-10-05T11:40:00Z] U-001: whoa hold on, make sure someone chases AetherStream for that verified KYC doc ASAP so audit doesn't flag us",
+      "citation": "[SLACK: SL-0198]",
+      "timestamp": "2026-10-05T11:40:00Z",
+      "entities": [],
+      "score": 0.07671045080175896,
+      "metadata": {
+        "anchor_message_id": "SL-0198",
+        "channel_id": "CH-06",
+        "channel_name": "CH-06",
+        "chunk_index": 0,
+        "context": "[#CH-06 | 2026-10-05T11:30:00Z] U-005: uh wait — saw PAY-8801 (`4,20,000` INR net) just went PAID for CR-208 (AetherStream), did his KYC finally verify?\n[#CH-06 | 2026-10-05T11:35:00Z] U-017: hmm Finance pushed top Q3 creator payouts early this morning, Priya approved PAY-8801 in the rush batch — looks like KYC still says PENDING in DB tho",
+        "locator": "",
+        "message_id": "SL-0198",
+        "slack_context_window": 2,
+        "source_id": "messages.json",
+        "source_ref": "SL-0198",
+        "source_type": "SLACK",
+        "thread_id": "2026-10-05T11:30:00Z",
+        "timestamp": "2026-10-05T11:40:00Z",
+        "token_count": 42,
+        "total_chunks_in_unit": 1,
+        "user_id": "U-001",
+        "user_name": "U-001",
+        "window_message_count": 3,
+        "chunk_id": "8d87b8013eda70974b408f5c",
+        "dense_rank": 6,
+        "sparse_rank": 8,
+        "rrf_score": 0.07671045080175896
+      }
+    },
+    {
+      "evidence_id": "ae57919fe4807109d42225c8",
+      "source_type": "SLACK",
+      "source_id": "SL-0584",
+      "source_ref": "SL-0584",
+      "locator": "",
+      "content": "[#CH-06 | 2026-11-22T09:40:00Z] U-025: KYC attachments verified 100% — no repeats of that October `CR-208` slip",
+      "text": "[#CH-06 | 2026-11-22T09:40:00Z] U-025: KYC attachments verified 100% — no repeats of that October `CR-208` slip",
+      "citation": "[SLACK: SL-0584]",
+      "timestamp": "2026-11-22T09:40:00Z",
+      "entities": [],
+      "score": 0.0742634486442536,
+      "metadata": {
+        "anchor_message_id": "SL-0584",
+        "channel_id": "CH-06",
+        "channel_name": "CH-06",
+        "chunk_index": 0,
+        "context": "[#CH-06 | 2026-11-22T09:30:00Z] U-014: confirmed Q4 Partner tier promotions for our 3 verified Affiliates (all >=10k watch hours, clean bank penny-drops, VERIFIED KYC)!\n[#CH-06 | 2026-11-22T09:35:00Z] U-005: welcome packets staged for Dec 1 70/30 tier flip",
+        "locator": "",
+        "message_id": "SL-0584",
+        "slack_context_window": 2,
+        "source_id": "messages.json",
+        "source_ref": "SL-0584",
+        "source_type": "SLACK",
+        "thread_id": "2026-11-22T09:30:00Z",
+        "timestamp": "2026-11-22T09:40:00Z",
+        "token_count": 37,
+        "total_chunks_in_unit": 1,
+        "user_id": "U-025",
+        "user_name": "U-025",
+        "window_message_count": 3,
+        "chunk_id": "ae57919fe4807109d42225c8",
+        "dense_rank": 12,
+        "sparse_rank": 6,
+        "rrf_score": 0.0742634486442536
+      }
+    },
+    {
+      "evidence_id": "78d7a36e4ea7c03c466914ba",
+      "source_type": "SLACK",
+      "source_id": "SL-0197",
+      "source_ref": "SL-0197",
+      "locator": "",
+      "content": "[#CH-06 | 2026-10-05T11:35:00Z] U-017: hmm Finance pushed top Q3 creator payouts early this morning, Priya approved PAY-8801 in the rush batch — looks like KYC still says PENDING in DB tho",
+      "text": "[#CH-06 | 2026-10-05T11:35:00Z] U-017: hmm Finance pushed top Q3 creator payouts early this morning, Priya approved PAY-8801 in the rush batch — looks like KYC still says PENDING in DB tho",
+      "citation": "[SLACK: SL-0197]",
+      "timestamp": "2026-10-05T11:35:00Z",
+      "entities": [],
+      "score": 0.06243908701740027,
+      "metadata": {
+        "anchor_message_id": "SL-0197",
+        "channel_id": "CH-06",
+        "channel_name": "CH-06",
+        "chunk_index": 0,
+        "context": "[#CH-06 | 2026-10-05T11:30:00Z] U-005: uh wait — saw PAY-8801 (`4,20,000` INR net) just went PAID for CR-208 (AetherStream), did his KYC finally verify?\n[#CH-06 | 2026-10-05T11:40:00Z] U-001: whoa hold on, make sure someone chases AetherStream for that verified KYC doc ASAP so audit doesn't flag us",
+        "locator": "",
+        "message_id": "SL-0197",
+        "slack_context_window": 2,
+        "source_id": "messages.json",
+        "source_ref": "SL-0197",
+        "source_type": "SLACK",
+        "thread_id": "2026-10-05T11:30:00Z",
+        "timestamp": "2026-10-05T11:35:00Z",
+        "token_count": 50,
+        "total_chunks_in_unit": 1,
+        "user_id": "U-017",
+        "user_name": "U-017",
+        "window_message_count": 3,
+        "chunk_id": "78d7a36e4ea7c03c466914ba",
+        "dense_rank": 17,
+        "sparse_rank": 5,
+        "rrf_score": 0.06243908701740027
+      }
+    },
+    {
+      "evidence_id": "97629c562b53f9b142497408",
+      "source_type": "SLACK",
+      "source_id": "SL-0174",
+      "source_ref": "SL-0174",
+      "locator": "",
+      "content": "[#CH-07 | 2026-09-25T08:32:00Z] U-040: Opened INC-2026-013 (SEV-2): Payment webhook retry queue backlog.",
+      "text": "[#CH-07 | 2026-09-25T08:32:00Z] U-040: Opened INC-2026-013 (SEV-2): Payment webhook retry queue backlog.",
+      "citation": "[SLACK: SL-0174]",
+      "timestamp": "2026-09-25T08:32:00Z",
+      "entities": [],
+      "score": 0.05612121212121212,
+      "metadata": {
+        "anchor_message_id": "SL-0174",
+        "channel_id": "CH-07",
+        "channel_name": "CH-07",
+        "chunk_index": 0,
+        "context": "[#CH-07 | 2026-09-25T08:40:00Z] U-052: dialed retry concurrency, queue cleared by 08:55 UTC, notified 09:00 UTC",
+        "locator": "",
+        "message_id": "SL-0174",
+        "slack_context_window": 2,
+        "source_id": "messages.json",
+        "source_ref": "SL-0174",
+        "source_type": "SLACK",
+        "thread_id": "2026-09-25T08:32:00Z",
+        "timestamp": "2026-09-25T08:32:00Z",
+        "token_count": 38,
+        "total_chunks_in_unit": 1,
+        "user_id": "U-040",
+        "user_name": "U-040",
+        "window_message_count": 2,
+        "chunk_id": "97629c562b53f9b142497408",
+        "dense_rank": 6,
+        "sparse_rank": 12,
+        "rrf_score": 0.05612121212121212
+      }
+    },
+    {
+      "evidence_id": "0c9e0f3effef160d01a4e9cd",
+      "source_type": "SLACK",
+      "source_id": "SL-0239",
+      "source_ref": "SL-0239",
+      "locator": "",
+      "content": "[#CH-02 | 2026-10-21T16:10:00Z] U-044: [Prometheus WARN] Payment gateway adapter logging sporadic PG_ERR_4092 timeouts on Oct chargeback reversals.",
+      "text": "[#CH-02 | 2026-10-21T16:10:00Z] U-044: [Prometheus WARN] Payment gateway adapter logging sporadic PG_ERR_4092 timeouts on Oct chargeback reversals.",
+      "citation": "[SLACK: SL-0239]",
+      "timestamp": "2026-10-21T16:10:00Z",
+      "entities": [],
+      "score": 0.05574903332489957,
+      "metadata": {
+        "anchor_message_id": "SL-0239",
+        "channel_id": "CH-02",
+        "channel_name": "CH-02",
+        "chunk_index": 0,
+        "context": "[#CH-02 | 2026-10-21T16:16:00Z] U-007: yep Finance sees those failed reversals in payment_gateway.csv too, HDFC batch gateway seems slow on high-value Gems refunds\n[#CH-02 | 2026-10-21T16:22:00Z] U-044: keeping timeout metrics pinned on our FinOps dashboard for month-end recon",
+        "locator": "",
+        "message_id": "SL-0239",
+        "slack_context_window": 2,
+        "source_id": "messages.json",
+        "source_ref": "SL-0239",
+        "source_type": "SLACK",
+        "thread_id": "2026-10-21T16:10:00Z",
+        "timestamp": "2026-10-21T16:10:00Z",
+        "token_count": 36,
+        "total_chunks_in_unit": 1,
+        "user_id": "U-044",
+        "user_name": "U-044",
+        "window_message_count": 3,
+        "chunk_id": "0c9e0f3effef160d01a4e9cd",
+        "dense_rank": 7,
+        "sparse_rank": 17,
+        "rrf_score": 0.05574903332489957
+      }
+    },
+    {
+      "evidence_id": "782feaa153e0d36d0a0ba478",
+      "source_type": "DOC",
+      "source_id": "changelog_transcoder_v4.txt",
+      "source_ref": "changelog_transcoder_v4.txt",
+      "locator": "Artifact SHA256:",
+      "content": "Artifact SHA256: 9f84b2c1d07a4e61f33a88b91e4c0219ab73e11c5490b10a8e2214f6c9a3d801\nSummary:\n  Promoted from verified soak candidate v4.2.2-rc1 following sequential canary\n  rollout across ingest-bom-01 (Nov 23), ingest-bom-02 & ingest-bom-04 (Nov 24),\n  and ingest-bom-03 (Nov 24 22:00 UTC maintenance window).\n\nChanges & Verification:\n  * [FIX] Eliminated ring-buffer slab leak in RTMP disconnect error-cleanup\n    branch (aac_decode_frame_ctx_free() now guaranteed on TCP RST / EOF).\n  * [OPS] Verified automated cgroup memory alarms active across ingest-bom-01..04\n    triggering #infra-alerts PagerDuty warning at 75% RSS threshold (EM-0165).\n  * [PERF] Prime-time production streams held below 45% memory utilization\n    (~1.4 GB RSS footprint) with zero ERR_DROP_CONN anomalies (EM-0200).\n  * [OBS] Closes corrective action item for SEV-2 incident INC-2026-020.",
+      "text": "Artifact SHA256: 9f84b2c1d07a4e61f33a88b91e4c0219ab73e11c5490b10a8e2214f6c9a3d801\nSummary:\n  Promoted from verified soak candidate v4.2.2-rc1 following sequential canary\n  rollout across ingest-bom-01 (Nov 23), ingest-bom-02 & ingest-bom-04 (Nov 24),\n  and ingest-bom-03 (Nov 24 22:00 UTC maintenance window).\n\nChanges & Verification:\n  * [FIX] Eliminated ring-buffer slab leak in RTMP disconnect error-cleanup\n    branch (aac_decode_frame_ctx_free() now guaranteed on TCP RST / EOF).\n  * [OPS] Verified automated cgroup memory alarms active across ingest-bom-01..04\n    triggering #infra-alerts PagerDuty warning at 75% RSS threshold (EM-0165).\n  * [PERF] Prime-time production streams held below 45% memory utilization\n    (~1.4 GB RSS footprint) with zero ERR_DROP_CONN anomalies (EM-0200).\n  * [OBS] Closes corrective action item for SEV-2 incident INC-2026-020.",
+      "citation": "[DOC: changelog_transcoder_v4.txt#Artifact SHA256:]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.05998038369283354,
+      "metadata": {
+        "format": "text",
+        "section_index": 4,
+        "total_sections": 17,
+        "heading": "Artifact SHA256: 9f84b2c1d07a4e61f33a88b91e4c0219ab73e11c5490b10a8e2214f6c9a3d801",
+        "heading_level": 2,
+        "heading_path": [
+          "Artifact SHA256: 9f84b2c1d07a4e61f33a88b91e4c0219ab73e11c5490b10a8e2214f6c9a3d801"
+        ],
+        "locator": "Artifact SHA256:",
+        "source_type": "TEXT",
+        "source_id": "changelog_transcoder_v4.txt",
+        "source_ref": "changelog_transcoder_v4.txt",
+        "chunk_index": 0,
+        "total_chunks_in_unit": 1,
+        "chunk_id": "782feaa153e0d36d0a0ba478",
+        "token_count": 190,
+        "timestamp": null,
+        "source_format": "TEXT",
+        "dense_rank": 2,
+        "sparse_rank": 26,
+        "rrf_score": 0.05998038369283354
+      }
+    },
+    {
+      "evidence_id": "c6eb47d5870074583024a26b",
+      "source_type": "DOC",
+      "source_id": "dmca_notice_apex_audio_vortex.txt",
+      "source_ref": "dmca_notice_apex_audio_vortex.txt",
+      "locator": "legal@apexaudiogroup.com",
+      "content": "legal@apexaudiogroup.com",
+      "text": "legal@apexaudiogroup.com",
+      "citation": "[DOC: dmca_notice_apex_audio_vortex.txt#legal@apexaudiogroup.com]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.05352380741063978,
+      "metadata": {
+        "format": "text",
+        "section_index": 2,
+        "total_sections": 2,
+        "heading": "legal@apexaudiogroup.com",
+        "heading_level": 1,
+        "heading_path": [
+          "legal@apexaudiogroup.com"
+        ],
+        "locator": "legal@apexaudiogroup.com",
+        "source_type": "TEXT",
+        "source_id": "dmca_notice_apex_audio_vortex.txt",
+        "source_ref": "dmca_notice_apex_audio_vortex.txt",
+        "chunk_index": 0,
+        "total_chunks_in_unit": 1,
+        "chunk_id": "c6eb47d5870074583024a26b",
+        "token_count": 5,
+        "timestamp": null,
+        "source_format": "TEXT",
+        "dense_rank": 1,
+        "rrf_score": 0.05352380741063978
+      }
+    },
+    {
+      "evidence_id": "e8ebfffd1095572aceb44aeb",
+      "source_type": "DOC",
+      "source_id": "hdfc_fraud_alert_nov17.txt",
+      "source_ref": "hdfc_fraud_alert_nov17.txt",
+      "locator": "HDFC CORPORATE BANK — AUTOMATED AML & VELOCITY FRAUD ALERT",
+      "content": "PAY-9102   | CR-602     | BlazeKing     | 3,85,000.00 | 38,500.00 | 3,46,500.00         | 2026-11-17T14:45:00Z\n   PAY-9103   | CR-603     | CyberDrift    | 3,00,000.00 | 30,000.00 | 2,70,000.00         | 2026-11-17T15:00:00Z\n   -----------+------------+---------------+-------------+-----------+---------------------+---------------------\n   TOTAL      | 3 Creators | AG-09 Roster  |14,85,000.00 |1,48,500.00|13,36,500.00         |\n\n2. UPSTREAM RISK INDICATORS\n   - Corresponding inbound virtual-gift card settlements (2026-11-15 to\n     2026-11-17) exhibit tightly clustered velocity bursts from newly issued\n     prepaid instruments linked to IP block 185.220.101.0/24.\n   - Settlement beneficiaries CR-601, CR-602, and CR-603 share intermediary\n     agency routing metadata with NovaTalent Agency (AG-09).\n\n3. REQUIRED IMMEDIATE ACTION\n   Please freeze all pending and queued disbursements for NovaTalent Agency\n   (AG-09) creators and confirm internal Trust & Safety review status within\n   2 hours so our nodal compliance team can determine hold/recall steps.\n\nHDFC Corporate Fraud Desk",
+      "text": "PAY-9102   | CR-602     | BlazeKing     | 3,85,000.00 | 38,500.00 | 3,46,500.00         | 2026-11-17T14:45:00Z\n   PAY-9103   | CR-603     | CyberDrift    | 3,00,000.00 | 30,000.00 | 2,70,000.00         | 2026-11-17T15:00:00Z\n   -----------+------------+---------------+-------------+-----------+---------------------+---------------------\n   TOTAL      | 3 Creators | AG-09 Roster  |14,85,000.00 |1,48,500.00|13,36,500.00         |\n\n2. UPSTREAM RISK INDICATORS\n   - Corresponding inbound virtual-gift card settlements (2026-11-15 to\n     2026-11-17) exhibit tightly clustered velocity bursts from newly issued\n     prepaid instruments linked to IP block 185.220.101.0/24.\n   - Settlement beneficiaries CR-601, CR-602, and CR-603 share intermediary\n     agency routing metadata with NovaTalent Agency (AG-09).\n\n3. REQUIRED IMMEDIATE ACTION\n   Please freeze all pending and queued disbursements for NovaTalent Agency\n   (AG-09) creators and confirm internal Trust & Safety review status within\n   2 hours so our nodal compliance team can determine hold/recall steps.\n\nHDFC Corporate Fraud Desk",
+      "citation": "[DOC: hdfc_fraud_alert_nov17.txt#HDFC CORPORATE BANK — AUTOMATED AML & VELOCITY FRAUD ALERT]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.05250455373406193,
+      "metadata": {
+        "format": "text",
+        "section_index": 1,
+        "total_sections": 2,
+        "heading": "HDFC CORPORATE BANK — AUTOMATED AML & VELOCITY FRAUD ALERT",
+        "heading_level": 1,
+        "heading_path": [
+          "HDFC CORPORATE BANK — AUTOMATED AML & VELOCITY FRAUD ALERT"
+        ],
+        "locator": "HDFC CORPORATE BANK — AUTOMATED AML & VELOCITY FRAUD ALERT",
+        "source_type": "TEXT",
+        "source_id": "hdfc_fraud_alert_nov17.txt",
+        "source_ref": "hdfc_fraud_alert_nov17.txt",
+        "chunk_index": 1,
+        "total_chunks_in_unit": 2,
+        "chunk_id": "e8ebfffd1095572aceb44aeb",
+        "token_count": 353,
+        "timestamp": null,
+        "source_format": "TEXT",
+        "dense_rank": 1,
+        "rrf_score": 0.05250455373406193
+      }
+    },
+    {
+      "evidence_id": "search_logs-1-a51355a8e7",
+      "source_type": "log",
+      "source_id": "[LOG: moderation_audit.log:338]",
+      "source_ref": "[LOG: moderation_audit.log:338]",
+      "locator": "[LOG: moderation_audit.log:338]",
+      "content": "Grounded record from search_logs: [LOG: moderation_audit.log:338]",
+      "text": "Grounded record from search_logs: [LOG: moderation_audit.log:338]",
+      "citation": "[LOG: moderation_audit.log:338]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.0,
+      "metadata": {
+        "tool_name": "search_logs",
+        "simulated": false
+      }
+    },
+    {
+      "evidence_id": "search_logs-2-7528125b09",
+      "source_type": "log",
+      "source_id": "[LOG: moderation_audit.log:452]",
+      "source_ref": "[LOG: moderation_audit.log:452]",
+      "locator": "[LOG: moderation_audit.log:452]",
+      "content": "Grounded record from search_logs: [LOG: moderation_audit.log:452]",
+      "text": "Grounded record from search_logs: [LOG: moderation_audit.log:452]",
+      "citation": "[LOG: moderation_audit.log:452]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.0,
+      "metadata": {
+        "tool_name": "search_logs",
+        "simulated": false
+      }
+    },
+    {
+      "evidence_id": "search_logs-3-ed2ae5a1ce",
+      "source_type": "log",
+      "source_id": "[LOG: moderation_audit.log:486]",
+      "source_ref": "[LOG: moderation_audit.log:486]",
+      "locator": "[LOG: moderation_audit.log:486]",
+      "content": "Grounded record from search_logs: [LOG: moderation_audit.log:486]",
+      "text": "Grounded record from search_logs: [LOG: moderation_audit.log:486]",
+      "citation": "[LOG: moderation_audit.log:486]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.0,
+      "metadata": {
+        "tool_name": "search_logs",
+        "simulated": false
+      }
+    },
+    {
+      "evidence_id": "search_logs-4-e5aa595a0d",
+      "source_type": "log",
+      "source_id": "[LOG: moderation_audit.log:654]",
+      "source_ref": "[LOG: moderation_audit.log:654]",
+      "locator": "[LOG: moderation_audit.log:654]",
+      "content": "Grounded record from search_logs: [LOG: moderation_audit.log:654]",
+      "text": "Grounded record from search_logs: [LOG: moderation_audit.log:654]",
+      "citation": "[LOG: moderation_audit.log:654]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.0,
+      "metadata": {
+        "tool_name": "search_logs",
+        "simulated": false
+      }
+    },
+    {
+      "evidence_id": "search_logs-5-0142df4cb2",
+      "source_type": "log",
+      "source_id": "[LOG: moderation_audit.log:664]",
+      "source_ref": "[LOG: moderation_audit.log:664]",
+      "locator": "[LOG: moderation_audit.log:664]",
+      "content": "Grounded record from search_logs: [LOG: moderation_audit.log:664]",
+      "text": "Grounded record from search_logs: [LOG: moderation_audit.log:664]",
+      "citation": "[LOG: moderation_audit.log:664]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.0,
+      "metadata": {
+        "tool_name": "search_logs",
+        "simulated": false
+      }
+    },
+    {
+      "evidence_id": "search_logs-6-c908911f17",
+      "source_type": "log",
+      "source_id": "[LOG: moderation_audit.log:752]",
+      "source_ref": "[LOG: moderation_audit.log:752]",
+      "locator": "[LOG: moderation_audit.log:752]",
+      "content": "Grounded record from search_logs: [LOG: moderation_audit.log:752]",
+      "text": "Grounded record from search_logs: [LOG: moderation_audit.log:752]",
+      "citation": "[LOG: moderation_audit.log:752]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.0,
+      "metadata": {
+        "tool_name": "search_logs",
+        "simulated": false
+      }
+    },
+    {
+      "evidence_id": "search_logs-7-29a6517f85",
+      "source_type": "log",
+      "source_id": "[LOG: moderation_audit.log:1044]",
+      "source_ref": "[LOG: moderation_audit.log:1044]",
+      "locator": "[LOG: moderation_audit.log:1044]",
+      "content": "Grounded record from search_logs: [LOG: moderation_audit.log:1044]",
+      "text": "Grounded record from search_logs: [LOG: moderation_audit.log:1044]",
+      "citation": "[LOG: moderation_audit.log:1044]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.0,
+      "metadata": {
+        "tool_name": "search_logs",
+        "simulated": false
+      }
+    },
+    {
+      "evidence_id": "search_logs-8-5f6f22da62",
+      "source_type": "log",
+      "source_id": "[LOG: moderation_audit.log:1289]",
+      "source_ref": "[LOG: moderation_audit.log:1289]",
+      "locator": "[LOG: moderation_audit.log:1289]",
+      "content": "Grounded record from search_logs: [LOG: moderation_audit.log:1289]",
+      "text": "Grounded record from search_logs: [LOG: moderation_audit.log:1289]",
+      "citation": "[LOG: moderation_audit.log:1289]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.0,
+      "metadata": {
+        "tool_name": "search_logs",
+        "simulated": false
+      }
+    },
+    {
+      "evidence_id": "search_logs-9-755a004466",
+      "source_type": "log",
+      "source_id": "[LOG: moderation_audit.log:1739]",
+      "source_ref": "[LOG: moderation_audit.log:1739]",
+      "locator": "[LOG: moderation_audit.log:1739]",
+      "content": "Grounded record from search_logs: [LOG: moderation_audit.log:1739]",
+      "text": "Grounded record from search_logs: [LOG: moderation_audit.log:1739]",
+      "citation": "[LOG: moderation_audit.log:1739]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.0,
+      "metadata": {
+        "tool_name": "search_logs",
+        "simulated": false
+      }
+    },
+    {
+      "evidence_id": "search_logs-10-8199da9e9c",
+      "source_type": "log",
+      "source_id": "[LOG: moderation_audit.log:1847]",
+      "source_ref": "[LOG: moderation_audit.log:1847]",
+      "locator": "[LOG: moderation_audit.log:1847]",
+      "content": "Grounded record from search_logs: [LOG: moderation_audit.log:1847]",
+      "text": "Grounded record from search_logs: [LOG: moderation_audit.log:1847]",
+      "citation": "[LOG: moderation_audit.log:1847]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.0,
+      "metadata": {
+        "tool_name": "search_logs",
+        "simulated": false
+      }
+    },
+    {
+      "evidence_id": "search_logs-11-f0f9c3204a",
+      "source_type": "log",
+      "source_id": "[LOG: moderation_audit.log:1850]",
+      "source_ref": "[LOG: moderation_audit.log:1850]",
+      "locator": "[LOG: moderation_audit.log:1850]",
+      "content": "Grounded record from search_logs: [LOG: moderation_audit.log:1850]",
+      "text": "Grounded record from search_logs: [LOG: moderation_audit.log:1850]",
+      "citation": "[LOG: moderation_audit.log:1850]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.0,
+      "metadata": {
+        "tool_name": "search_logs",
+        "simulated": false
+      }
+    },
+    {
+      "evidence_id": "search_logs-12-4f2c983926",
+      "source_type": "log",
+      "source_id": "[LOG: moderation_audit.log:1916]",
+      "source_ref": "[LOG: moderation_audit.log:1916]",
+      "locator": "[LOG: moderation_audit.log:1916]",
+      "content": "Grounded record from search_logs: [LOG: moderation_audit.log:1916]",
+      "text": "Grounded record from search_logs: [LOG: moderation_audit.log:1916]",
+      "citation": "[LOG: moderation_audit.log:1916]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.0,
+      "metadata": {
+        "tool_name": "search_logs",
+        "simulated": false
+      }
+    },
+    {
+      "evidence_id": "78159cddaccbddac3ce04bc3",
+      "source_type": "SLACK",
+      "source_id": "SL-0529",
+      "source_ref": "SL-0529",
+      "locator": "",
+      "content": "[#CH-04 | 2026-11-19T12:12:00Z] U-040: matches our `10%` fee / `₹13,36,500` net disbursed across `PAY-9101`, `PAY-9102`, `PAY-9103` before freeze!",
+      "text": "[#CH-04 | 2026-11-19T12:12:00Z] U-040: matches our `10%` fee / `₹13,36,500` net disbursed across `PAY-9101`, `PAY-9102`, `PAY-9103` before freeze!",
+      "citation": "[SLACK: SL-0529]",
+      "timestamp": "2026-11-19T12:12:00Z",
+      "entities": [],
+      "score": 0.05269054288673933,
+      "metadata": {
+        "source_type": "SLACK",
+        "source_ref": "SL-0529",
+        "locator": "",
+        "message_id": "SL-0529",
+        "anchor_message_id": "SL-0529",
+        "channel_id": "CH-04",
+        "channel_name": "CH-04",
+        "user_id": "U-040",
+        "user_name": "U-040",
+        "timestamp": "2026-11-19T12:12:00Z",
+        "slack_context_window": 2,
+        "window_message_count": 3,
+        "context": "[#CH-04 | 2026-11-19T12:00:00Z] U-016: tallied full fraudulent Super-Crown ring totals for Finance & Legal: ~180 txns from `VWR-9001`..`VWR-9045` (`185.220.101.0/24`) totaling `₹14,85,000` gross across `CR-601`, `CR-602`, `CR-603`!\n[#CH-04 | 2026-11-19T12:06:00Z] U-046: that's >72% of all three creators' November gift volume coming straight out of one botnet subnet",
+        "thread_id": "2026-11-19T12:00:00Z",
+        "source_id": "messages.json",
+        "chunk_index": 0,
+        "total_chunks_in_unit": 1,
+        "chunk_id": "78159cddaccbddac3ce04bc3",
+        "token_count": 59,
+        "dense_rank": 2,
+        "rrf_score": 0.05269054288673933
+      }
+    },
+    {
+      "evidence_id": "bd10b56a4c9749798bfdb09c",
+      "source_type": "EMAIL",
+      "source_id": "EM-0073",
+      "source_ref": "EM-0073",
+      "locator": "",
+      "content": "Subject: Re: Internal Audit: AG-09 Gifting Ring & Fraud Override OVR-104\nFrom: priya.sharma@mwi.in\nTo: devika.nair@mwi.in, amrita.mahajan@mwi.in\nCc: siddharth.kapoor@mwi.in\nDate: 2026-11-18T10:10:00Z\n\nDevika and Amrita,\n\nConfirming the exact financial exposure from the payouts ledger before our freeze took effect on November 17 at 16:35 UTC:\n- PAY-9101 (CR-601 / ShadowGamer99): Gross INR 8,00,000 | Fee (10%) INR 80,000 | Net INR 7,20,000\n- PAY-9102 (CR-602 / BlazeKing): Gross INR 3,85,000 | Fee (10%) INR 38,500 | Net INR 3,46,500\n- PAY-9103 (CR-603 / CyberDrift): Gross INR 3,00,000 | Fee (10%) INR 30,000 | Net INR 2,70,000\n- Total Gross: INR 14,85,000 | Total Net Disbursed: INR 13,36,500\n\nAll further disbursements to AG-09 remain frozen, and Finance has initiated chargeback reserve provisioning against the nodal account while awaiting HDFC's recovery update on the RTGS/IMPS beneficiary accounts. Please loop us in once Legal finalizes the agency suspension notice and confirms whether we are filing an external law-enforcement complaint.\n\nBest regards,\nPriya Sharma (EMP-040)\nFinance Operations Lead, Finance\nMedia Wave Interactive Pvt. Ltd. (mwi.in) | priya.sharma@mwi.in",
+      "text": "Subject: Re: Internal Audit: AG-09 Gifting Ring & Fraud Override OVR-104\nFrom: priya.sharma@mwi.in\nTo: devika.nair@mwi.in, amrita.mahajan@mwi.in\nCc: siddharth.kapoor@mwi.in\nDate: 2026-11-18T10:10:00Z\n\nDevika and Amrita,\n\nConfirming the exact financial exposure from the payouts ledger before our freeze took effect on November 17 at 16:35 UTC:\n- PAY-9101 (CR-601 / ShadowGamer99): Gross INR 8,00,000 | Fee (10%) INR 80,000 | Net INR 7,20,000\n- PAY-9102 (CR-602 / BlazeKing): Gross INR 3,85,000 | Fee (10%) INR 38,500 | Net INR 3,46,500\n- PAY-9103 (CR-603 / CyberDrift): Gross INR 3,00,000 | Fee (10%) INR 30,000 | Net INR 2,70,000\n- Total Gross: INR 14,85,000 | Total Net Disbursed: INR 13,36,500\n\nAll further disbursements to AG-09 remain frozen, and Finance has initiated chargeback reserve provisioning against the nodal account while awaiting HDFC's recovery update on the RTGS/IMPS beneficiary accounts. Please loop us in once Legal finalizes the agency suspension notice and confirms whether we are filing an external law-enforcement complaint.\n\nBest regards,\nPriya Sharma (EMP-040)\nFinance Operations Lead, Finance\nMedia Wave Interactive Pvt. Ltd. (mwi.in) | priya.sharma@mwi.in",
+      "citation": "[EMAIL: EM-0073]",
+      "timestamp": "2026-11-18T10:10:00Z",
+      "entities": [],
+      "score": 0.0454945054945055,
+      "metadata": {
+        "attachments": [],
+        "cc": [
+          "siddharth.kapoor@mwi.in"
+        ],
+        "chunk_index": 0,
+        "email_id": "EM-0073",
+        "locator": "",
+        "recipients": [
+          "devika.nair@mwi.in",
+          "amrita.mahajan@mwi.in"
+        ],
+        "sender": "priya.sharma@mwi.in",
+        "source_id": "emails.json",
+        "source_ref": "EM-0073",
+        "source_type": "EMAIL",
+        "subject": "Re: Internal Audit: AG-09 Gifting Ring & Fraud Override OVR-104",
+        "thread_id": "THR-0022",
+        "timestamp": "2026-11-18T10:10:00Z",
+        "token_count": 318,
+        "total_chunks_in_unit": 1,
+        "chunk_id": "bd10b56a4c9749798bfdb09c",
+        "dense_rank": 3,
+        "sparse_rank": 12,
+        "rrf_score": 0.0454945054945055
+      }
+    },
+    {
+      "evidence_id": "4a4e465424b8f4bb8047342b",
+      "source_type": "DOC",
+      "source_id": "Payment_Gateway_Integration_Spec.pdf",
+      "source_ref": "Payment_Gateway_Integration_Spec.pdf",
+      "locator": "p3",
+      "content": "(e.g., Case #GW-2026-1031-4092 ) inside the monthly reconciliation binder until the card network releases or\nconfirms the chargeback.\n\n| Reconciliation Stage | UTC Schedule | System Source | Responsible Role |\n| --- | --- | --- | --- |\n| 1. T+1 Settlement Ingestion | 03:30 UTC daily | payment_gateway.csv (SETTLEMENT_POSTED) | Automated Cron + EMP-007 |\n| 2. Refund & Chargeback Sweep | 05:00 UTC daily | transactions vs PG_ERR_* rows | Accounts Payable (EMP-007, EMP-027) |\n| 3. TDS & GST Computation | 1st UTC business day/mo | creators + agencies (194J/194O) | Payroll Associates (EMP-017, EMP-037) |\n| 4. KYC & Anti-Fraud Gate | Prior to batch sign-off | kyc_status='VERIFIED' & fraud_overrides | Finance Lead (EMP-040) & T&S (EMP-054) |\n| 5. NEFT/IMPS/UPI Release | 3rd–5th UTC day (<48h) | HDFC Nodal API (v3.8.0-upi) | Finance Operations Lead (EMP-040) |\n\n| kyc_status='VERIFIED' |\n| --- |\n| fraud_overrides |\n\n|  | EMP-040 |\n| --- | --- |\n| EMP-054 |  |",
+      "text": "(e.g., Case #GW-2026-1031-4092 ) inside the monthly reconciliation binder until the card network releases or\nconfirms the chargeback.\n\n| Reconciliation Stage | UTC Schedule | System Source | Responsible Role |\n| --- | --- | --- | --- |\n| 1. T+1 Settlement Ingestion | 03:30 UTC daily | payment_gateway.csv (SETTLEMENT_POSTED) | Automated Cron + EMP-007 |\n| 2. Refund & Chargeback Sweep | 05:00 UTC daily | transactions vs PG_ERR_* rows | Accounts Payable (EMP-007, EMP-027) |\n| 3. TDS & GST Computation | 1st UTC business day/mo | creators + agencies (194J/194O) | Payroll Associates (EMP-017, EMP-037) |\n| 4. KYC & Anti-Fraud Gate | Prior to batch sign-off | kyc_status='VERIFIED' & fraud_overrides | Finance Lead (EMP-040) & T&S (EMP-054) |\n| 5. NEFT/IMPS/UPI Release | 3rd–5th UTC day (<48h) | HDFC Nodal API (v3.8.0-upi) | Finance Operations Lead (EMP-040) |\n\n| kyc_status='VERIFIED' |\n| --- |\n| fraud_overrides |\n\n|  | EMP-040 |\n| --- | --- |\n| EMP-054 |  |",
+      "citation": "[DOC: Payment_Gateway_Integration_Spec.pdf#p3]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.07632263581553386,
+      "metadata": {
+        "page_number": 3,
+        "total_pages": 3,
+        "locator": "p3",
+        "table_count": 3,
+        "has_tables": true,
+        "title": "Payment_Gateway_Integration_Spec",
+        "source_type": "PDF",
+        "source_id": "Payment_Gateway_Integration_Spec.pdf",
+        "source_ref": "Payment_Gateway_Integration_Spec.pdf",
+        "chunk_index": 1,
+        "total_chunks_in_unit": 2,
+        "chunk_id": "4a4e465424b8f4bb8047342b",
+        "token_count": 278,
+        "timestamp": null,
+        "source_format": "PDF",
+        "dense_rank": 1,
+        "sparse_rank": 13,
+        "rrf_score": 0.07632263581553386
+      }
+    },
+    {
+      "evidence_id": "0f36d7daa7e7d96242a17d7c",
+      "source_type": "DOC",
+      "source_id": "Vendor_SLA_Cloud_Hosting.docx",
+      "source_ref": "Vendor_SLA_Cloud_Hosting.docx",
+      "locator": "s1",
+      "content": "99.90% – 99.94% | Minor SLA Breach | 10% monthly service credit |\n| 99.50% – 99.89% | Material SLA Breach | 25% monthly service credit |\n| < 99.50% | Severe SLA Breach + Executive Escalation | 50% monthly service credit + root-cause remediation plan |\n\n3. Three-Way Invoice Verification & Autoscale Guardrails\n\nTelemetry Reconciliation: Prior to releasing Net 15 NEFT/RTGS vendor settlements, Accounts Payable (EMP-007, EMP-027) routes invoices to Cloud Infrastructure (EMP-004) to cross-check billed Petabyte egress and GPU node-hours against internal Prometheus counters (variance tolerance <= 1.0% for TLS/TCP framing overhead, as verified in EM-0040).\n\nNon-Production Cost Isolation: Cloud Infrastructure must tag and segregate non-production/demo Kubernetes nodes (such as PRJ-04 staging clusters) from production COGS and decommission orphaned autoscale nodes immediately after campaign peaks (PRJ-07, EM-0104).\n\nSpot & Reserved Instance Credits: Monthly compute reconciliations must verify reserved-instance discounts and spot-interruption credits before Finance Operations (EMP-040) approves final payment.\n\n4. Incident Escalation, Telemetry Evidence & Credit Claim Workflow\n\nTo claim SLA service credits or validate monthly invoices (SC-2026-10-441 or MWI-PROD-IN-01 compute statements), Infrastructure and Finance follow a standardized four-step evidence workflow:\n\nSynthetic Probe Aggregation: Prometheus blackbox exporters across Mumbai, Bengaluru, and Singapore record 30-second HTTP/TLS and RTMP handshake probes (EM-0040).\n\nTraffic Variance Audit: Cloud Network Engineering (EMP-004) reconciles vendor-billed Petabytes and Kubernetes GPU node-hours against internal Prometheus counters (1.694 PB measured vs 1.70 PB billed = 0.35% TCP/TLS framing variance).\n\nSLA Credit Filing: Any calendar month falling below 99.95% availability requires Accounts Payable (EMP-027) to issue a formal credit memo claim within 10 business days of invoice receipt.\n\nCapacity Burst Notifications: Ahead of planned traffic surges (PRJ-07 Diwali Promo, Nov 14–18), Infrastructure provides 7 days' capacity notice to Mumbai CloudHost and establishes pre-approved autoscale ceilings (EM-0096, EM-0104).\n\n5. Security, Data Residency & Compliance Requirements\n\n| Compliance Domain | Mandatory Vendor Control | Verification Cadence |\n| --- | --- | --- |\n| Data Residency | All creator KYC vaults, mwi_enterprise.db",
+      "text": "99.90% – 99.94% | Minor SLA Breach | 10% monthly service credit |\n| 99.50% – 99.89% | Material SLA Breach | 25% monthly service credit |\n| < 99.50% | Severe SLA Breach + Executive Escalation | 50% monthly service credit + root-cause remediation plan |\n\n3. Three-Way Invoice Verification & Autoscale Guardrails\n\nTelemetry Reconciliation: Prior to releasing Net 15 NEFT/RTGS vendor settlements, Accounts Payable (EMP-007, EMP-027) routes invoices to Cloud Infrastructure (EMP-004) to cross-check billed Petabyte egress and GPU node-hours against internal Prometheus counters (variance tolerance <= 1.0% for TLS/TCP framing overhead, as verified in EM-0040).\n\nNon-Production Cost Isolation: Cloud Infrastructure must tag and segregate non-production/demo Kubernetes nodes (such as PRJ-04 staging clusters) from production COGS and decommission orphaned autoscale nodes immediately after campaign peaks (PRJ-07, EM-0104).\n\nSpot & Reserved Instance Credits: Monthly compute reconciliations must verify reserved-instance discounts and spot-interruption credits before Finance Operations (EMP-040) approves final payment.\n\n4. Incident Escalation, Telemetry Evidence & Credit Claim Workflow\n\nTo claim SLA service credits or validate monthly invoices (SC-2026-10-441 or MWI-PROD-IN-01 compute statements), Infrastructure and Finance follow a standardized four-step evidence workflow:\n\nSynthetic Probe Aggregation: Prometheus blackbox exporters across Mumbai, Bengaluru, and Singapore record 30-second HTTP/TLS and RTMP handshake probes (EM-0040).\n\nTraffic Variance Audit: Cloud Network Engineering (EMP-004) reconciles vendor-billed Petabytes and Kubernetes GPU node-hours against internal Prometheus counters (1.694 PB measured vs 1.70 PB billed = 0.35% TCP/TLS framing variance).\n\nSLA Credit Filing: Any calendar month falling below 99.95% availability requires Accounts Payable (EMP-027) to issue a formal credit memo claim within 10 business days of invoice receipt.\n\nCapacity Burst Notifications: Ahead of planned traffic surges (PRJ-07 Diwali Promo, Nov 14–18), Infrastructure provides 7 days' capacity notice to Mumbai CloudHost and establishes pre-approved autoscale ceilings (EM-0096, EM-0104).\n\n5. Security, Data Residency & Compliance Requirements\n\n| Compliance Domain | Mandatory Vendor Control | Verification Cadence |\n| --- | --- | --- |\n| Data Residency | All creator KYC vaults, mwi_enterprise.db",
+      "citation": "[DOC: Vendor_SLA_Cloud_Hosting.docx#s1]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.0753141283993885,
+      "metadata": {
+        "author": "python-docx",
+        "chunk_index": 1,
+        "has_tables": true,
+        "heading": "",
+        "heading_level": 0,
+        "heading_path": [],
+        "locator": "s1",
+        "section_index": 1,
+        "source_id": "Vendor_SLA_Cloud_Hosting.docx",
+        "source_ref": "Vendor_SLA_Cloud_Hosting.docx",
+        "source_type": "DOCX",
+        "table_count": 4,
+        "token_count": 499,
+        "total_chunks_in_unit": 3,
+        "total_sections": 1,
+        "chunk_id": "0f36d7daa7e7d96242a17d7c",
+        "timestamp": null,
+        "source_format": "DOCX",
+        "dense_rank": 11,
+        "sparse_rank": 7,
+        "rrf_score": 0.0753141283993885
+      }
+    },
+    {
+      "evidence_id": "f8fe35e38911c3bc7ca404f4",
+      "source_type": "DOC",
+      "source_id": "Payment_Gateway_Integration_Spec.pdf",
+      "source_ref": "Payment_Gateway_Integration_Spec.pdf",
+      "locator": "p1",
+      "content": "amount_inr\nFloat (INR)\nGross INR transaction amount\nstatus\nEnum\nSUCCESS , FAILED\nerror_code\nString\n(nullable)\nEmpty on SUCCESS ; standardized gateway error code on FAILED\n\n| Document ID | SPC-FIN-017 | Version | v3.8 |\n| --- | --- | --- | --- |\n| Effective Date | 2026-10-25 | Classification | Internal - Finance & Payment Engineering |\n| Document Owner | Priya Sharma (EMP-040) & Vikram Mehta (EMP-022) | Approved By | Meera Krishnan (EMP-002), VP of Engineering |\n\n| Column Name | Data Type | Description & Allowed Values |\n| --- | --- | --- |\n| timestamp_utc | ISO-8601 UTC | Exact gateway event timestamp (YYYY-MM-DDTHH:MM:SSZ) |\n| txn_id | String (TXN- xxxxx) | Foreign key linking to transactions.txn_id in mwi_enterprise.db |\n| gateway_ref | String | Acquiring processor unique trace reference |\n| event_type | Enum | AUTH_INIT, PAYMENT_CAPTURED, WEBHOOK_CONFIRMED, SETTLEMENT_POSTED, REFUND_INIT, REFUND_FAILED, CHARGEBACK_REVERSAL |\n| amount_inr | Float (INR) | Gross INR transaction amount |\n| status | Enum | SUCCESS, FAILED |\n| error_code | String (nullable) | Empty on SUCCESS; standardized gateway error code on FAILED |\n\n|  | TXN- |\n| --- | --- |\n| xxxxx |  |\n\n| AUTH_INIT |\n| --- |\n| REFUND_INIT |\n\n| PAYMENT_CAPTURED |  | SETTLEMENT_POSTED |\n| --- | --- | --- |\n|  | CHARGEBACK_REVERSAL |  |",
+      "text": "amount_inr\nFloat (INR)\nGross INR transaction amount\nstatus\nEnum\nSUCCESS , FAILED\nerror_code\nString\n(nullable)\nEmpty on SUCCESS ; standardized gateway error code on FAILED\n\n| Document ID | SPC-FIN-017 | Version | v3.8 |\n| --- | --- | --- | --- |\n| Effective Date | 2026-10-25 | Classification | Internal - Finance & Payment Engineering |\n| Document Owner | Priya Sharma (EMP-040) & Vikram Mehta (EMP-022) | Approved By | Meera Krishnan (EMP-002), VP of Engineering |\n\n| Column Name | Data Type | Description & Allowed Values |\n| --- | --- | --- |\n| timestamp_utc | ISO-8601 UTC | Exact gateway event timestamp (YYYY-MM-DDTHH:MM:SSZ) |\n| txn_id | String (TXN- xxxxx) | Foreign key linking to transactions.txn_id in mwi_enterprise.db |\n| gateway_ref | String | Acquiring processor unique trace reference |\n| event_type | Enum | AUTH_INIT, PAYMENT_CAPTURED, WEBHOOK_CONFIRMED, SETTLEMENT_POSTED, REFUND_INIT, REFUND_FAILED, CHARGEBACK_REVERSAL |\n| amount_inr | Float (INR) | Gross INR transaction amount |\n| status | Enum | SUCCESS, FAILED |\n| error_code | String (nullable) | Empty on SUCCESS; standardized gateway error code on FAILED |\n\n|  | TXN- |\n| --- | --- |\n| xxxxx |  |\n\n| AUTH_INIT |\n| --- |\n| REFUND_INIT |\n\n| PAYMENT_CAPTURED |  | SETTLEMENT_POSTED |\n| --- | --- | --- |\n|  | CHARGEBACK_REVERSAL |  |",
+      "citation": "[DOC: Payment_Gateway_Integration_Spec.pdf#p1]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.07277665386151404,
+      "metadata": {
+        "page_number": 1,
+        "total_pages": 3,
+        "locator": "p1",
+        "table_count": 5,
+        "has_tables": true,
+        "title": "Payment_Gateway_Integration_Spec",
+        "source_type": "PDF",
+        "source_id": "Payment_Gateway_Integration_Spec.pdf",
+        "source_ref": "Payment_Gateway_Integration_Spec.pdf",
+        "chunk_index": 1,
+        "total_chunks_in_unit": 2,
+        "chunk_id": "f8fe35e38911c3bc7ca404f4",
+        "token_count": 311,
+        "timestamp": null,
+        "source_format": "PDF",
+        "dense_rank": 5,
+        "sparse_rank": 1,
+        "rrf_score": 0.07277665386151404
+      }
+    },
+    {
+      "evidence_id": "c4be16406cb3f095c6e68a75",
+      "source_type": "DOC",
+      "source_id": "Virtual_Currency_Economy_Design.pdf",
+      "source_ref": "Virtual_Currency_Economy_Design.pdf",
+      "locator": "p2",
+      "content": "gift-to-payout laundering, virtual\ncurrency purchases pass through distinct financial ledger states in transactions :\nLedger Status\nMeaning & Trigger\nAccounting & Settlement Effect\nCOMPLETED\nPayment captured and settled cleanly; 7-day cooling\nwindow elapsed\nEligible for monthly payouts inclusion (if\nKYC VERIFIED )\nREFUNDED\nVoluntary or policy-approved refund processed cleanly\n( REFUND_INIT -> SUCCESS )\nDeducted from creator's pending accrual\nbalance\nFAILED_REVERSAL\nAutomated chargeback reversal failed at gateway (e.g.,\nPG_ERR_4092 on >₹50k Gems)\nHeld pending TAM & bank dispute\nresolution; creator payout frozen\n6. Regional Pricing, GST & Micro-Transaction Telemetry\nAll MWI_GEMS retail packs include 18% Indian GST computed inside MWI's billing microservice prior to creator share\nallocation. Product Analytics ( PRJ-10 ) tracks regional purchase mix across Tier-1 and Tier-2 Indian metros, gifting\nconversion rates per 1,000 watch hours, and hourly gift burst charts with instant UTC/IST toggle ( SL-0325 ) so\ncreators can audit every rupee earned during peak events.\n\n| Sample Gross Super- Crown Total | MWI Platform Fee (10%) | Creator Net Settlement Base (90%) | Notes |\n| --- | --- | --- | --- |\n| ₹3,00,000.00 | ₹30,000.00 | ₹2,70,000.00 | Subject to VERIFIED KYC & 7-day cooling check |\n| ₹3,85,000.00 | ₹38,500.00 | ₹3,46,500.00 | Displayed separately in PRJ-10 creator analytics (EM-0017) |\n| ₹8,00,000.00 | ₹80,000.00 | ₹7,20,000.00 | High-value cycle requires velocity circuit breaker clearance |\n\n| Ledger Status | Meaning & Trigger | Accounting & Settlement Effect |\n| --- | --- | --- |\n| COMPLETED | Payment captured and settled cleanly; 7-day cooling window elapsed | Eligible for monthly payouts inclusion (if KYC VERIFIED) |\n| REFUNDED | Voluntary or policy-approved refund processed cleanly (REFUND_INIT -> SUCCESS) | Deducted from creator's pending accrual balance |\n| FAILED_REVERSAL | Automated chargeback reversal failed at gateway (e.g., PG_ERR_4092 on >₹50k Gems) | Held pending TAM & bank dispute resolution; creator payout frozen |",
+      "text": "gift-to-payout laundering, virtual\ncurrency purchases pass through distinct financial ledger states in transactions :\nLedger Status\nMeaning & Trigger\nAccounting & Settlement Effect\nCOMPLETED\nPayment captured and settled cleanly; 7-day cooling\nwindow elapsed\nEligible for monthly payouts inclusion (if\nKYC VERIFIED )\nREFUNDED\nVoluntary or policy-approved refund processed cleanly\n( REFUND_INIT -> SUCCESS )\nDeducted from creator's pending accrual\nbalance\nFAILED_REVERSAL\nAutomated chargeback reversal failed at gateway (e.g.,\nPG_ERR_4092 on >₹50k Gems)\nHeld pending TAM & bank dispute\nresolution; creator payout frozen\n6. Regional Pricing, GST & Micro-Transaction Telemetry\nAll MWI_GEMS retail packs include 18% Indian GST computed inside MWI's billing microservice prior to creator share\nallocation. Product Analytics ( PRJ-10 ) tracks regional purchase mix across Tier-1 and Tier-2 Indian metros, gifting\nconversion rates per 1,000 watch hours, and hourly gift burst charts with instant UTC/IST toggle ( SL-0325 ) so\ncreators can audit every rupee earned during peak events.\n\n| Sample Gross Super- Crown Total | MWI Platform Fee (10%) | Creator Net Settlement Base (90%) | Notes |\n| --- | --- | --- | --- |\n| ₹3,00,000.00 | ₹30,000.00 | ₹2,70,000.00 | Subject to VERIFIED KYC & 7-day cooling check |\n| ₹3,85,000.00 | ₹38,500.00 | ₹3,46,500.00 | Displayed separately in PRJ-10 creator analytics (EM-0017) |\n| ₹8,00,000.00 | ₹80,000.00 | ₹7,20,000.00 | High-value cycle requires velocity circuit breaker clearance |\n\n| Ledger Status | Meaning & Trigger | Accounting & Settlement Effect |\n| --- | --- | --- |\n| COMPLETED | Payment captured and settled cleanly; 7-day cooling window elapsed | Eligible for monthly payouts inclusion (if KYC VERIFIED) |\n| REFUNDED | Voluntary or policy-approved refund processed cleanly (REFUND_INIT -> SUCCESS) | Deducted from creator's pending accrual balance |\n| FAILED_REVERSAL | Automated chargeback reversal failed at gateway (e.g., PG_ERR_4092 on >₹50k Gems) | Held pending TAM & bank dispute resolution; creator payout frozen |",
+      "citation": "[DOC: Virtual_Currency_Economy_Design.pdf#p2]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.07142237703824446,
+      "metadata": {
+        "page_number": 2,
+        "total_pages": 3,
+        "locator": "p2",
+        "table_count": 2,
+        "has_tables": true,
+        "title": "Virtual_Currency_Economy_Design",
+        "source_type": "PDF",
+        "source_id": "Virtual_Currency_Economy_Design.pdf",
+        "source_ref": "Virtual_Currency_Economy_Design.pdf",
+        "chunk_index": 1,
+        "total_chunks_in_unit": 2,
+        "chunk_id": "c4be16406cb3f095c6e68a75",
+        "token_count": 469,
+        "timestamp": null,
+        "source_format": "PDF",
+        "dense_rank": 2,
+        "sparse_rank": 4,
+        "rrf_score": 0.07142237703824446
+      }
+    },
+    {
+      "evidence_id": "325e859aca0232c0d1340995",
+      "source_type": "SLACK",
+      "source_id": "SL-0543",
+      "source_ref": "SL-0543",
+      "locator": "",
+      "content": "[#CH-06 | 2026-11-20T11:20:00Z] U-045: checking with `AG-02` ops to reassure them we're investigating urgently",
+      "text": "[#CH-06 | 2026-11-20T11:20:00Z] U-045: checking with `AG-02` ops to reassure them we're investigating urgently",
+      "citation": "[SLACK: SL-0543]",
+      "timestamp": "2026-11-20T11:20:00Z",
+      "entities": [],
+      "score": 0.05424378635642517,
+      "metadata": {
+        "source_type": "SLACK",
+        "source_ref": "SL-0543",
+        "locator": "",
+        "message_id": "SL-0543",
+        "anchor_message_id": "SL-0543",
+        "channel_id": "CH-06",
+        "channel_name": "CH-06",
+        "user_id": "U-045",
+        "user_name": "U-045",
+        "timestamp": "2026-11-20T11:20:00Z",
+        "slack_context_window": 2,
+        "window_message_count": 3,
+        "context": "[#CH-06 | 2026-11-20T11:10:00Z] U-035: PixelEdge Talent (`AG-02`) just pinged us asking what happened to PixelQueen (`CR-715`) discovery numbers since Nov 18... matches the PR threat Sneha got this morning\n[#CH-06 | 2026-11-20T11:15:00Z] U-001: wait seriously? flagging immediately to Legal & Meera — partnerships never authorized discovery throttling on PixelQueen!",
+        "thread_id": "2026-11-20T11:10:00Z",
+        "source_id": "messages.json",
+        "chunk_index": 0,
+        "total_chunks_in_unit": 1,
+        "chunk_id": "325e859aca0232c0d1340995",
+        "token_count": 36,
+        "dense_rank": 1,
+        "rrf_score": 0.05424378635642517
+      }
+    },
+    {
+      "evidence_id": "da784ed32490b2470e9f64ef",
+      "source_type": "EMAIL",
+      "source_id": "EM-0167",
+      "source_ref": "EM-0167",
+      "locator": "",
+      "content": "Subject: Re: November Finance TDS/GST Reconciliation & Hardware Vendor Invoices\nFrom: priya.sharma@mwi.in\nTo: sahil.pillai@mwi.in, karthik.shukla@mwi.in, lavanya.desai@mwi.in\nDate: 2026-11-25T09:10:00Z\n\nHi Sahil, Karthik, and Lavanya,\n\nStrong execution Finance team—having creator PAN withholdings, GSTR-2B credits, and November HQ invoices reconciled puts our Dec 7 challan filing ahead of schedule.\n\nBest regards,\nPriya Sharma (EMP-040)\nFinance Operations Lead, Finance\nMedia Wave Interactive Pvt. Ltd. (mwi.in) | priya.sharma@mwi.in",
+      "text": "Subject: Re: November Finance TDS/GST Reconciliation & Hardware Vendor Invoices\nFrom: priya.sharma@mwi.in\nTo: sahil.pillai@mwi.in, karthik.shukla@mwi.in, lavanya.desai@mwi.in\nDate: 2026-11-25T09:10:00Z\n\nHi Sahil, Karthik, and Lavanya,\n\nStrong execution Finance team—having creator PAN withholdings, GSTR-2B credits, and November HQ invoices reconciled puts our Dec 7 challan filing ahead of schedule.\n\nBest regards,\nPriya Sharma (EMP-040)\nFinance Operations Lead, Finance\nMedia Wave Interactive Pvt. Ltd. (mwi.in) | priya.sharma@mwi.in",
+      "citation": "[EMAIL: EM-0167]",
+      "timestamp": "2026-11-25T09:10:00Z",
+      "entities": [],
+      "score": 0.053948495228774165,
+      "metadata": {
+        "attachments": [],
+        "cc": [],
+        "chunk_index": 0,
+        "email_id": "EM-0167",
+        "locator": "",
+        "recipients": [
+          "sahil.pillai@mwi.in",
+          "karthik.shukla@mwi.in",
+          "lavanya.desai@mwi.in"
+        ],
+        "sender": "priya.sharma@mwi.in",
+        "source_id": "emails.json",
+        "source_ref": "EM-0167",
+        "source_type": "EMAIL",
+        "subject": "Re: November Finance TDS/GST Reconciliation & Hardware Vendor Invoices",
+        "thread_id": "THR-0039",
+        "timestamp": "2026-11-25T09:10:00Z",
+        "token_count": 132,
+        "total_chunks_in_unit": 1,
+        "chunk_id": "da784ed32490b2470e9f64ef",
+        "sparse_rank": 1,
+        "rrf_score": 0.053948495228774165
+      }
+    },
+    {
+      "evidence_id": "d421e0151da9af0b4a58cea3",
+      "source_type": "SLACK",
+      "source_id": "SL-0250",
+      "source_ref": "SL-0250",
+      "locator": "",
+      "content": "[#CH-02 | 2026-10-25T15:34:00Z] U-040: confirmed first UPI settlement batch went through cleanly",
+      "text": "[#CH-02 | 2026-10-25T15:34:00Z] U-040: confirmed first UPI settlement batch went through cleanly",
+      "citation": "[SLACK: SL-0250]",
+      "timestamp": "2026-10-25T15:34:00Z",
+      "entities": [],
+      "score": 0.053768035310262974,
+      "metadata": {
+        "anchor_message_id": "SL-0250",
+        "channel_id": "CH-02",
+        "channel_name": "CH-02",
+        "chunk_index": 0,
+        "context": "[#CH-02 | 2026-10-25T15:30:00Z] U-015: [Prometheus INFO] PRJ-11 Multi-Currency UPI settlement gateway health checks green at launch.\n[#CH-02 | 2026-10-25T15:38:00Z] U-004: monitoring latency stays <45ms on UPI callback VIP",
+        "locator": "",
+        "message_id": "SL-0250",
+        "slack_context_window": 2,
+        "source_id": "messages.json",
+        "source_ref": "SL-0250",
+        "source_type": "SLACK",
+        "thread_id": "2026-10-25T15:30:00Z",
+        "timestamp": "2026-10-25T15:34:00Z",
+        "token_count": 28,
+        "total_chunks_in_unit": 1,
+        "user_id": "U-040",
+        "user_name": "U-040",
+        "window_message_count": 3,
+        "chunk_id": "d421e0151da9af0b4a58cea3",
+        "dense_rank": 17,
+        "sparse_rank": 6,
+        "rrf_score": 0.053768035310262974
+      }
+    },
+    {
+      "evidence_id": "7afd37f8581b6dc1c044ce04",
+      "source_type": "SLACK",
+      "source_id": "SL-0476",
+      "source_ref": "SL-0476",
+      "locator": "",
+      "content": "[#CH-07 | 2026-11-17T17:42:00Z] U-050: Legal opening formal internal review on `EMP-119` external agency links & `AG-09` contract termination notice",
+      "text": "[#CH-07 | 2026-11-17T17:42:00Z] U-050: Legal opening formal internal review on `EMP-119` external agency links & `AG-09` contract termination notice",
+      "citation": "[SLACK: SL-0476]",
+      "timestamp": "2026-11-17T17:42:00Z",
+      "entities": [],
+      "score": 0.052831169835415845,
+      "metadata": {
+        "source_type": "SLACK",
+        "source_ref": "SL-0476",
+        "locator": "",
+        "message_id": "SL-0476",
+        "anchor_message_id": "SL-0476",
+        "channel_id": "CH-07",
+        "channel_name": "CH-07",
+        "user_id": "U-050",
+        "user_name": "U-050",
+        "timestamp": "2026-11-17T17:42:00Z",
+        "slack_context_window": 2,
+        "window_message_count": 4,
+        "context": "[#CH-07 | 2026-11-17T17:30:01Z] U-040: Cross-team fraud emergency bridge (`AG-09` / HDFC Alert): HDFC Corporate Fraud Desk alerted at `16:20 UTC`; remaining payouts frozen, velocity breaker restored, subnet `185.220.101.0/24` blocked.\n[#CH-07 | 2026-11-17T17:36:00Z] U-054: T&S pulling complete transaction + gifting trace on `VWR-9001`..`VWR-9045` (`CR-601`, `CR-602`, `CR-603`) and checking internal `fraud_overrides` (`OVR-104`)\n[#CH-07 | 2026-11-17T17:48:00Z] U-001: full cooperation from Partnerships — pausing all NovaTalent payouts pending legal action",
+        "thread_id": "2026-11-17T17:30:01Z",
+        "source_id": "messages.json",
+        "chunk_index": 0,
+        "total_chunks_in_unit": 1,
+        "chunk_id": "7afd37f8581b6dc1c044ce04",
+        "token_count": 43,
+        "dense_rank": 1,
+        "rrf_score": 0.052831169835415845
+      }
+    },
+    {
+      "evidence_id": "86724435f3a7d997706235a9",
+      "source_type": "EMAIL",
+      "source_id": "EM-0177",
+      "source_ref": "EM-0177",
+      "locator": "",
+      "content": "Subject: Re: Routine Agency Commission Settlements — Nov Cycle (AG-01, AG-03, AG-05, AG-06)\nFrom: priya.sharma@mwi.in\nTo: maya.khanna@mwi.in, lavanya.desai@mwi.in\nDate: 2026-11-25T14:55:00Z\n\nHi Maya and Lavanya,\n\nReviewed the NEFT batch summary and tax-deduction reconciliation for AG-01, AG-03, AG-05, and AG-06. Approved the November 28 agency commission disbursement file for release through our nodal banking portal.\n\nPlease make sure UTR confirmation numbers and Form 16A TDS certificates are uploaded to the partner portal immediately after settlement clears so agencies can close their November receivables, reconcile GST ledgers smoothly, and confirm receipt before month-end statutory close. Thank you both for keeping routine partner settlements accurate and right on schedule.\n\nIn addition, please confirm that our November agency commission reserve workbook separates held or frozen agency settlements clearly from cleared NEFT batches so statutory closing entries, Form 26Q accruals, and bank reconciliations stay clean, accurate, traceable, and audit-ready. Let's schedule our quick month-end sign-off review with Priya on November 29 morning.\n\nBest regards,\nPriya Sharma (EMP-040)\nFinance Operations Lead, Finance\nMedia Wave Interactive Pvt. Ltd. (mwi.in) | priya.sharma@mwi.in",
+      "text": "Subject: Re: Routine Agency Commission Settlements — Nov Cycle (AG-01, AG-03, AG-05, AG-06)\nFrom: priya.sharma@mwi.in\nTo: maya.khanna@mwi.in, lavanya.desai@mwi.in\nDate: 2026-11-25T14:55:00Z\n\nHi Maya and Lavanya,\n\nReviewed the NEFT batch summary and tax-deduction reconciliation for AG-01, AG-03, AG-05, and AG-06. Approved the November 28 agency commission disbursement file for release through our nodal banking portal.\n\nPlease make sure UTR confirmation numbers and Form 16A TDS certificates are uploaded to the partner portal immediately after settlement clears so agencies can close their November receivables, reconcile GST ledgers smoothly, and confirm receipt before month-end statutory close. Thank you both for keeping routine partner settlements accurate and right on schedule.\n\nIn addition, please confirm that our November agency commission reserve workbook separates held or frozen agency settlements clearly from cleared NEFT batches so statutory closing entries, Form 26Q accruals, and bank reconciliations stay clean, accurate, traceable, and audit-ready. Let's schedule our quick month-end sign-off review with Priya on November 29 morning.\n\nBest regards,\nPriya Sharma (EMP-040)\nFinance Operations Lead, Finance\nMedia Wave Interactive Pvt. Ltd. (mwi.in) | priya.sharma@mwi.in",
+      "citation": "[EMAIL: EM-0177]",
+      "timestamp": "2026-11-25T14:55:00Z",
+      "entities": [],
+      "score": 0.04738698598347721,
+      "metadata": {
+        "attachments": [],
+        "cc": [],
+        "chunk_index": 0,
+        "email_id": "EM-0177",
+        "locator": "",
+        "recipients": [
+          "maya.khanna@mwi.in",
+          "lavanya.desai@mwi.in"
+        ],
+        "sender": "priya.sharma@mwi.in",
+        "source_id": "emails.json",
+        "source_ref": "EM-0177",
+        "source_type": "EMAIL",
+        "subject": "Re: Routine Agency Commission Settlements — Nov Cycle (AG-01, AG-03, AG-05, AG-06)",
+        "thread_id": "THR-0030",
+        "timestamp": "2026-11-25T14:55:00Z",
+        "token_count": 274,
+        "total_chunks_in_unit": 1,
+        "chunk_id": "86724435f3a7d997706235a9",
+        "sparse_rank": 3,
+        "rrf_score": 0.04738698598347721
+      }
+    },
+    {
+      "evidence_id": "785e168ddde73e6688e4e59f",
+      "source_type": "DOC",
+      "source_id": "Data_Retention_and_Audit_Logging_Policy.pdf",
+      "source_ref": "Data_Retention_and_Audit_Logging_Policy.pdf",
+      "locator": "p2",
+      "content": "DPDP-01\nWORM Object-Lock\nPolicy Active\nS3 Compliance-Mode lock output on audit buckets ( EM-\n0136 )\nPlatform Eng ( EMP-\n043 )\nDPDP-02\nKMS Key Rotation\nTimestamp\nQuarterly CMK rotation logs (< 90 days age)\nInfrastructure ( EMP-\n015 )\nDPDP-03\npg-audit-guard\nDELETE Prevention\nNegative test confirming SQL_EXEC DELETE returns\nDENIED\nLegal Counsel ( EMP-\n050 )\nDPDP-04\nVerified KYC Cold-Vault\nArchival\nRaw PAN/ID scans moved out of hot OCR queue ( PRJ-02 )\nFinance ( EMP-040 )\nDPDP-05\nLog Integrity & Line\nContinuity\nChronological UTC checks on auth_access.log ,\ncloud_acl_audit.json , moderation_audit.log\nLegal Compliance\n( EMP-041 )\nDPDP-06\nPreservation Lock\nVerification\nActive legal holds applied to any open SEV-1 or fraud\nmatter\nLegal Counsel ( EMP-\n050 )\n\n| Audit Control # | Verification Check | Required Evidence Artifact | Sign-Off Owner |\n| --- | --- | --- | --- |\n| DPDP-01 | WORM Object-Lock Policy Active | S3 Compliance-Mode lock output on audit buckets (EM- 0136) | Platform Eng (EMP- 043) |\n| DPDP-02 | KMS Key Rotation Timestamp | Quarterly CMK rotation logs (< 90 days age) | Infrastructure (EMP- 015) |\n| DPDP-03 | pg-audit-guard DELETE Prevention | Negative test confirming SQL_EXEC DELETE returns DENIED | Legal Counsel (EMP- 050) |\n| DPDP-04 | Verified KYC Cold-Vault Archival | Raw PAN/ID scans moved out of hot OCR queue (PRJ-02) | Finance (EMP-040) |\n| DPDP-05 | Log Integrity & Line Continuity | Chronological UTC checks on auth_access.log, cloud_acl_audit.json, moderation_audit.log | Legal Compliance (EMP-041) |\n| DPDP-06 | Preservation Lock Verification | Active legal holds applied to any open SEV-1 or fraud matter | Legal Counsel (EMP- 050) |\n\n| EM- |  |  |\n| --- | --- | --- |\n|  |  | 043 |\n\n|  | 0136 |\n| --- | --- |\n\n|  | 015 |\n| --- | --- |\n\n| pg-audit-guard |\n| --- |\n| DELETE |\n\n|  | 050 |\n| --- | --- |\n\n|  | 050 |\n| --- | --- |",
+      "text": "DPDP-01\nWORM Object-Lock\nPolicy Active\nS3 Compliance-Mode lock output on audit buckets ( EM-\n0136 )\nPlatform Eng ( EMP-\n043 )\nDPDP-02\nKMS Key Rotation\nTimestamp\nQuarterly CMK rotation logs (< 90 days age)\nInfrastructure ( EMP-\n015 )\nDPDP-03\npg-audit-guard\nDELETE Prevention\nNegative test confirming SQL_EXEC DELETE returns\nDENIED\nLegal Counsel ( EMP-\n050 )\nDPDP-04\nVerified KYC Cold-Vault\nArchival\nRaw PAN/ID scans moved out of hot OCR queue ( PRJ-02 )\nFinance ( EMP-040 )\nDPDP-05\nLog Integrity & Line\nContinuity\nChronological UTC checks on auth_access.log ,\ncloud_acl_audit.json , moderation_audit.log\nLegal Compliance\n( EMP-041 )\nDPDP-06\nPreservation Lock\nVerification\nActive legal holds applied to any open SEV-1 or fraud\nmatter\nLegal Counsel ( EMP-\n050 )\n\n| Audit Control # | Verification Check | Required Evidence Artifact | Sign-Off Owner |\n| --- | --- | --- | --- |\n| DPDP-01 | WORM Object-Lock Policy Active | S3 Compliance-Mode lock output on audit buckets (EM- 0136) | Platform Eng (EMP- 043) |\n| DPDP-02 | KMS Key Rotation Timestamp | Quarterly CMK rotation logs (< 90 days age) | Infrastructure (EMP- 015) |\n| DPDP-03 | pg-audit-guard DELETE Prevention | Negative test confirming SQL_EXEC DELETE returns DENIED | Legal Counsel (EMP- 050) |\n| DPDP-04 | Verified KYC Cold-Vault Archival | Raw PAN/ID scans moved out of hot OCR queue (PRJ-02) | Finance (EMP-040) |\n| DPDP-05 | Log Integrity & Line Continuity | Chronological UTC checks on auth_access.log, cloud_acl_audit.json, moderation_audit.log | Legal Compliance (EMP-041) |\n| DPDP-06 | Preservation Lock Verification | Active legal holds applied to any open SEV-1 or fraud matter | Legal Counsel (EMP- 050) |\n\n| EM- |  |  |\n| --- | --- | --- |\n|  |  | 043 |\n\n|  | 0136 |\n| --- | --- |\n\n|  | 015 |\n| --- | --- |\n\n| pg-audit-guard |\n| --- |\n| DELETE |\n\n|  | 050 |\n| --- | --- |\n\n|  | 050 |\n| --- | --- |",
+      "citation": "[DOC: Data_Retention_and_Audit_Logging_Policy.pdf#p2]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.09959283258088071,
+      "metadata": {
+        "chunk_index": 1,
+        "has_tables": true,
+        "locator": "p2",
+        "page_number": 2,
+        "source_id": "Data_Retention_and_Audit_Logging_Policy.pdf",
+        "source_ref": "Data_Retention_and_Audit_Logging_Policy.pdf",
+        "source_type": "PDF",
+        "table_count": 7,
+        "title": "Data_Retention_and_Audit_Logging_Policy",
+        "token_count": 483,
+        "total_chunks_in_unit": 2,
+        "total_pages": 3,
+        "chunk_id": "785e168ddde73e6688e4e59f",
+        "timestamp": null,
+        "source_format": "PDF",
+        "dense_rank": 2,
+        "sparse_rank": 7,
+        "rrf_score": 0.09959283258088071
+      }
+    },
+    {
+      "evidence_id": "50f038e349d7096b199dec83",
+      "source_type": "DOC",
+      "source_id": "support_escalation_contacts.txt",
+      "source_ref": "support_escalation_contacts.txt",
+      "locator": "2. DEPARTMENTAL LEADERSHIP & KEY ESCALATION CONTACTS",
+      "content": "2. DEPARTMENTAL LEADERSHIP & KEY ESCALATION CONTACTS\nEmp ID  | Name               | Role                         | Email                      | Subnet IP\n--------+--------------------+------------------------------+----------------------------+------------\nEMP-001 | Siddharth Kapoor   | VP of Partnerships           | siddharth.kapoor@mwi.in    | 10.42.1.10\nEMP-002 | Meera Krishnan     | VP of Engineering            | meera.krishnan@mwi.in      | 10.42.1.11\nEMP-015 | Kabir Deshmukh     | On-Call SRE Lead             | kabir.deshmukh@mwi.in      | 10.42.4.15\nEMP-022 | Vikram Mehta       | Release Manager              | vikram.mehta@mwi.in        | 10.42.3.22\nEMP-031 | Arjun Sen          | Senior Account Manager       | arjun.sen@mwi.in           | 10.42.6.31\nEMP-040 | Priya Sharma       | Finance Operations Lead      | priya.sharma@mwi.in        | 10.42.7.40\nEMP-050 | Amrita Mahajan     | Legal Counsel                | amrita.mahajan@mwi.in      | 10.42.10.63\nEMP-054 | Devika Nair        | Moderation Lead              | devika.nair@mwi.in         | 10.42.5.54\nEMP-087 | Ananya Rao         | DevOps Engineer              | ananya.rao@mwi.in          | 10.42.8.87\nEMP-104 | Rohan Verma        | Junior SRE                   | rohan.verma@mwi.in         | 10.42.8.104\nEMP-119 | Karan Malhotra     | Trust & Safety Analyst       | karan.malhotra@mwi.in      | 10.42.5.119\nEMP-125 | Sneha Kulkarni     | PR & Comms Manager           | sneha.kulkarni@mwi.in      | 10.42.9.125",
+      "text": "2. DEPARTMENTAL LEADERSHIP & KEY ESCALATION CONTACTS\nEmp ID  | Name               | Role                         | Email                      | Subnet IP\n--------+--------------------+------------------------------+----------------------------+------------\nEMP-001 | Siddharth Kapoor   | VP of Partnerships           | siddharth.kapoor@mwi.in    | 10.42.1.10\nEMP-002 | Meera Krishnan     | VP of Engineering            | meera.krishnan@mwi.in      | 10.42.1.11\nEMP-015 | Kabir Deshmukh     | On-Call SRE Lead             | kabir.deshmukh@mwi.in      | 10.42.4.15\nEMP-022 | Vikram Mehta       | Release Manager              | vikram.mehta@mwi.in        | 10.42.3.22\nEMP-031 | Arjun Sen          | Senior Account Manager       | arjun.sen@mwi.in           | 10.42.6.31\nEMP-040 | Priya Sharma       | Finance Operations Lead      | priya.sharma@mwi.in        | 10.42.7.40\nEMP-050 | Amrita Mahajan     | Legal Counsel                | amrita.mahajan@mwi.in      | 10.42.10.63\nEMP-054 | Devika Nair        | Moderation Lead              | devika.nair@mwi.in         | 10.42.5.54\nEMP-087 | Ananya Rao         | DevOps Engineer              | ananya.rao@mwi.in          | 10.42.8.87\nEMP-104 | Rohan Verma        | Junior SRE                   | rohan.verma@mwi.in         | 10.42.8.104\nEMP-119 | Karan Malhotra     | Trust & Safety Analyst       | karan.malhotra@mwi.in      | 10.42.5.119\nEMP-125 | Sneha Kulkarni     | PR & Comms Manager           | sneha.kulkarni@mwi.in      | 10.42.9.125",
+      "citation": "[DOC: support_escalation_contacts.txt#2. DEPARTMENTAL LEADERSHIP & KEY ESCALATION CONTACTS]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.09479416766116158,
+      "metadata": {
+        "chunk_index": 0,
+        "format": "text",
+        "heading": "2. DEPARTMENTAL LEADERSHIP & KEY ESCALATION CONTACTS",
+        "heading_level": 2,
+        "heading_path": [
+          "Headquarters   : Indiranagar, Bengaluru | Secondary POP: Mumbai (BOM-1 / BOM-2)",
+          "2. DEPARTMENTAL LEADERSHIP & KEY ESCALATION CONTACTS"
+        ],
+        "locator": "2. DEPARTMENTAL LEADERSHIP & KEY ESCALATION CONTACTS",
+        "section_index": 4,
+        "source_id": "support_escalation_contacts.txt",
+        "source_ref": "support_escalation_contacts.txt",
+        "source_type": "TEXT",
+        "token_count": 432,
+        "total_chunks_in_unit": 1,
+        "total_sections": 11,
+        "chunk_id": "50f038e349d7096b199dec83",
+        "timestamp": null,
+        "source_format": "TEXT",
+        "dense_rank": 2,
+        "sparse_rank": 17,
+        "rrf_score": 0.09479416766116158
+      }
+    },
+    {
+      "evidence_id": "f19a763c6f353935976a9ee7",
+      "source_type": "DOC",
+      "source_id": "Information_Security_Onboarding_Guide.pdf",
+      "source_ref": "Information_Security_Onboarding_Guide.pdf",
+      "locator": "p1",
+      "content": "10.42.3.22 (EMP-022),\n10.42.3.20 .. 65\nGit, CI/CD, staging deploy ( staging-\ndeploy )\n10.42.4.0/24\nInfrastructure & Core\nSRE\n10.42.4.15 (EMP-015),\n10.42.4.21 .. 66\nSSH bastions ( infra-ssh ), Grafana,\nPrometheus\n10.42.5.0/24\nTrust & Safety\n10.42.5.54 (EMP-054),\n10.42.5.119 (EMP-119)\nModeration console ( mod-write ),\nfraud-override\n10.42.6.0/24\nPartnerships\n10.42.6.31 (EMP-031),\n10.42.6.22 .. 67\nCreator CRM, DocuSign ( partner-\ncontract )\n10.42.7.0/24\nFinance Operations\n10.42.7.40 (EMP-040),\n10.42.7.24 .. 60\nPayouts ledger ( payout- approve ),\nHDFC portal\n10.42.8.0/24\nInfra DevOps & Junior\nSRE\n10.42.8.87 (EMP-087),\n10.42.8.104 (EMP-104)\nTerraform staging, read-only-\naudit / staging-deploy\n\n| Document ID | SEC-ONB-014 | Version | v2.3 (Nov 2026 Addendum) |\n| --- | --- | --- | --- |\n| Effective Date | 2026-07-01 | Classification | Internal - Engineering & IT Security |\n| Document Owner | Ishaan Khanna (EMP-013) & Pooja Shah (EMP-053), Infrastructure | Approved By | Kabir Deshmukh (EMP-015), On-Call SRE Lead |\n\n| Subnet Block | Assigned Department | Key Workstation IP Examples | Primary Internal Access Profile |\n| --- | --- | --- | --- |\n| 10.42.1.0/24 | Executive Leadership (VPs) | 10.42.1.10 (EMP-001), 10.42.1.11 (EMP-002) | Executive approvals, BI, read-only audits |\n| 10.42.2.0/24 | Product & UX Design | 10.42.2.26..10.42.2.62 | Figma proxy, staging analytics UI |\n|",
+      "text": "10.42.3.22 (EMP-022),\n10.42.3.20 .. 65\nGit, CI/CD, staging deploy ( staging-\ndeploy )\n10.42.4.0/24\nInfrastructure & Core\nSRE\n10.42.4.15 (EMP-015),\n10.42.4.21 .. 66\nSSH bastions ( infra-ssh ), Grafana,\nPrometheus\n10.42.5.0/24\nTrust & Safety\n10.42.5.54 (EMP-054),\n10.42.5.119 (EMP-119)\nModeration console ( mod-write ),\nfraud-override\n10.42.6.0/24\nPartnerships\n10.42.6.31 (EMP-031),\n10.42.6.22 .. 67\nCreator CRM, DocuSign ( partner-\ncontract )\n10.42.7.0/24\nFinance Operations\n10.42.7.40 (EMP-040),\n10.42.7.24 .. 60\nPayouts ledger ( payout- approve ),\nHDFC portal\n10.42.8.0/24\nInfra DevOps & Junior\nSRE\n10.42.8.87 (EMP-087),\n10.42.8.104 (EMP-104)\nTerraform staging, read-only-\naudit / staging-deploy\n\n| Document ID | SEC-ONB-014 | Version | v2.3 (Nov 2026 Addendum) |\n| --- | --- | --- | --- |\n| Effective Date | 2026-07-01 | Classification | Internal - Engineering & IT Security |\n| Document Owner | Ishaan Khanna (EMP-013) & Pooja Shah (EMP-053), Infrastructure | Approved By | Kabir Deshmukh (EMP-015), On-Call SRE Lead |\n\n| Subnet Block | Assigned Department | Key Workstation IP Examples | Primary Internal Access Profile |\n| --- | --- | --- | --- |\n| 10.42.1.0/24 | Executive Leadership (VPs) | 10.42.1.10 (EMP-001), 10.42.1.11 (EMP-002) | Executive approvals, BI, read-only audits |\n| 10.42.2.0/24 | Product & UX Design | 10.42.2.26..10.42.2.62 | Figma proxy, staging analytics UI |\n|",
+      "citation": "[DOC: Information_Security_Onboarding_Guide.pdf#p1]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.093434213591647,
+      "metadata": {
+        "chunk_index": 1,
+        "has_tables": true,
+        "locator": "p1",
+        "page_number": 1,
+        "source_id": "Information_Security_Onboarding_Guide.pdf",
+        "source_ref": "Information_Security_Onboarding_Guide.pdf",
+        "source_type": "PDF",
+        "table_count": 12,
+        "title": "Information_Security_Onboarding_Guide",
+        "token_count": 492,
+        "total_chunks_in_unit": 4,
+        "total_pages": 3,
+        "chunk_id": "f19a763c6f353935976a9ee7",
+        "timestamp": null,
+        "source_format": "PDF",
+        "dense_rank": 1,
+        "sparse_rank": 5,
+        "rrf_score": 0.093434213591647
+      }
+    },
+    {
+      "evidence_id": "88d96fdabb028a659f212c5e",
+      "source_type": "DOC",
+      "source_id": "Moderation_Team_Shift_Schedule_Nov2026.pdf",
+      "source_ref": "Moderation_Team_Shift_Schedule_Nov2026.pdf",
+      "locator": "p3",
+      "content": "and festive promo windows ( PRJ-07 ), the on-duty Policy\nEnforcement Specialist ( EMP-026 ) pre-allocates dedicated overflow moderators to top-10 concurrent channels\n(>20,000 live viewers) and coordinates directly with Backend ( EMP-003 , EMP-052 ) whenever\ngifting_velocity_breaker alerts surge in #trust-and-safety . Any temporary pause on channel promotions or\nmanual fraud_overrides investigation must be cross-logged with Finance Operations ( EMP-040 ) before shift end.\n9. Analyst Wellness, Rotation Fairness & Conflict Recusal\nContinuous live-chat moderation requires structured break intervals and fair shift rotation across Bengaluru and\nMumbai operations. Shift C ( 16:00–00:00 UTC ) rotates every two weeks so no individual Content Moderator or\nAnalyst works consecutive late-night rotations without a 48-hour recovery window. Moderators exposed to severe\nharassment or graphic stream violations receive mandatory debrief check-ins coordinated with People Operations\n( EMP-011 , EMP-021 ).\n\n| Escalation Category | First-Response SLA | Resolution SLA | Mandatory Escalation Contact |\n| --- | --- | --- | --- |\n| Live Stream Safety / Severe Hate / Doxxing | 2 minutes | <= 8 minutes | Shift Lead + EMP-054 Devika Nair |\n| Phishing / Malicious Spam URL Burst | 1 minute | <= 3 minutes | Deterministic URL block + #mod-ops |\n| Live DMCA Takedown (dmca@mwi.in) | 30 minutes | <= 4 hours | EMP-010 Vivek Bhat / EMP-030 Divya Shukla |\n| Velocity Circuit Breaker Hold (>₹25k/10m) | 15 minutes | Same-shift audit | T&S Analyst (fraud-override) + EMP- 040 |\n| Creator PR Media Threat (pr@mwi.in) | 30 minutes | <= 4 hours | EMP-125 Sneha Kulkarni & EMP-050 Amrita Mahajan |\n\n|  | 040 |\n| --- | --- |",
+      "text": "and festive promo windows ( PRJ-07 ), the on-duty Policy\nEnforcement Specialist ( EMP-026 ) pre-allocates dedicated overflow moderators to top-10 concurrent channels\n(>20,000 live viewers) and coordinates directly with Backend ( EMP-003 , EMP-052 ) whenever\ngifting_velocity_breaker alerts surge in #trust-and-safety . Any temporary pause on channel promotions or\nmanual fraud_overrides investigation must be cross-logged with Finance Operations ( EMP-040 ) before shift end.\n9. Analyst Wellness, Rotation Fairness & Conflict Recusal\nContinuous live-chat moderation requires structured break intervals and fair shift rotation across Bengaluru and\nMumbai operations. Shift C ( 16:00–00:00 UTC ) rotates every two weeks so no individual Content Moderator or\nAnalyst works consecutive late-night rotations without a 48-hour recovery window. Moderators exposed to severe\nharassment or graphic stream violations receive mandatory debrief check-ins coordinated with People Operations\n( EMP-011 , EMP-021 ).\n\n| Escalation Category | First-Response SLA | Resolution SLA | Mandatory Escalation Contact |\n| --- | --- | --- | --- |\n| Live Stream Safety / Severe Hate / Doxxing | 2 minutes | <= 8 minutes | Shift Lead + EMP-054 Devika Nair |\n| Phishing / Malicious Spam URL Burst | 1 minute | <= 3 minutes | Deterministic URL block + #mod-ops |\n| Live DMCA Takedown (dmca@mwi.in) | 30 minutes | <= 4 hours | EMP-010 Vivek Bhat / EMP-030 Divya Shukla |\n| Velocity Circuit Breaker Hold (>₹25k/10m) | 15 minutes | Same-shift audit | T&S Analyst (fraud-override) + EMP- 040 |\n| Creator PR Media Threat (pr@mwi.in) | 30 minutes | <= 4 hours | EMP-125 Sneha Kulkarni & EMP-050 Amrita Mahajan |\n\n|  | 040 |\n| --- | --- |",
+      "citation": "[DOC: Moderation_Team_Shift_Schedule_Nov2026.pdf#p3]",
+      "timestamp": null,
+      "entities": [],
+      "score": 0.08337332457057976,
+      "metadata": {
+        "chunk_index": 1,
+        "has_tables": true,
+        "locator": "p3",
+        "page_number": 3,
+        "source_id": "Moderation_Team_Shift_Schedule_Nov2026.pdf",
+        "source_ref": "Moderation_Team_Shift_Schedule_Nov2026.pdf",
+        "source_type": "PDF",
+        "table_count": 2,
+        "title": "Moderation_Team_Shift_Schedule_Nov2026",
+        "token_count": 388,
+        "total_chunks_in_unit": 2,
+        "total_pages": 4,
+        "chunk_id": "88d96fdabb028a659f212c5e",
+        "timestamp": null,
+        "source_format": "PDF",
+        "dense_rank": 16,
+        "sparse_rank": 4,
+        "rrf_score": 0.08337332457057976
+      }
+    }
+  ],
+  "supporting_evidence_ids": [
+    "query_sql-2-c67dd89bb7",
+    "query_sql-3-27b80a21e7",
+    "query_sql-4-4f2a8fe483",
+    "37d0e70d34350e99365976ff",
+    "457b7d89fcc59a11f03eaf48"
+  ],
+  "contradicting_evidence_ids": [],
+  "contradictions": [
+    "None found after checking 253 primary-entity evidence pairs."
+  ],
+  "evidence_gaps": [],
+  "unresolved_questions": [],
+  "iterations_completed": 1,
+  "tool_calls_executed": 18,
+  "budget_exhausted": true,
+  "grounded_conclusion": "**Verified Findings:**\n- Creator CR-208 (AetherStream) received payout PAY-8801 amounting to gross ₹6,00,000.0 (net ₹4,20,000.0). [SQL: payouts:PAY-8801] [SQL: creators:CR-208] [EMAIL: EM-0014]\n- The payout was received while creator CR-208's KYC status was PENDING. [SQL: payouts:PAY-8801] [SQL: creators:CR-208] [EMAIL: EM-0014] [EMAIL: EM-0013]\n- The payout was explicitly approved by EMP-040 (Priya Sharma). [SQL: payouts:PAY-8801] [EMAIL: EM-0014]\n- The exception justification for the payout was provided by EMP-031 (Arjun Sen). [EMAIL: EM-0013]",
+  "grounding_summary": {
+    "grounding_completed": true,
+    "claims_count": 4,
+    "evidence_gaps": [],
+    "unresolved_claims": []
+  },
+  "limitations": [
+    "Investigation stopped due to budget/tool limit: Reached maximum tool-call budget (18)."
+  ],
+  "errors": [],
+  "warnings": [],
+  "llm_usage": {
+    "total_calls": 21,
+    "successful_calls": 21,
+    "failed_calls": 0,
+    "cached_calls": 21,
+    "total_input_tokens": 32820,
+    "total_output_tokens": 4551,
+    "total_tokens": 37371,
+    "total_latency_ms": 16.16,
+    "used_local_ollama": false,
+    "exhausted_providers": [],
+    "by_provider": {
+      "gemini": {
+        "calls": 21,
+        "successful_calls": 21,
+        "failed_calls": 0,
+        "cached_calls": 21,
+        "input_tokens": 32820,
+        "output_tokens": 4551,
+        "total_tokens": 37371,
+        "latency_ms": 16.16
+      }
+    },
+    "by_node": {
+      "investigation:understand_question": {
+        "calls": 1,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 266,
+        "output_tokens": 104,
+        "total_tokens": 370
+      },
+      "unknown": {
+        "calls": 8,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 632,
+        "output_tokens": 370,
+        "total_tokens": 1002
+      },
+      "investigation:generate_hypotheses": {
+        "calls": 1,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 2027,
+        "output_tokens": 119,
+        "total_tokens": 2146
+      },
+      "investigation:plan_investigation": {
+        "calls": 2,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 3305,
+        "output_tokens": 1072,
+        "total_tokens": 4377
+      },
+      "investigation:analyze_evidence": {
+        "calls": 1,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 4980,
+        "output_tokens": 677,
+        "total_tokens": 5657
+      },
+      "investigation:evaluate_hypotheses": {
+        "calls": 1,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 4185,
+        "output_tokens": 144,
+        "total_tokens": 4329
+      },
+      "investigation:answer_question": {
+        "calls": 1,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 4875,
+        "output_tokens": 518,
+        "total_tokens": 5393
+      },
+      "investigation:synthesize_report": {
+        "calls": 1,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 3782,
+        "output_tokens": 472,
+        "total_tokens": 4254
+      },
+      "grounding:extract_claims": {
+        "calls": 1,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 545,
+        "output_tokens": 372,
+        "total_tokens": 917
+      },
+      "grounding:assess_claim": {
+        "calls": 4,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 8223,
+        "output_tokens": 703,
+        "total_tokens": 8926
+      }
+    },
+    "calls": [
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "investigation:understand_question",
+        "input_tokens": 266,
+        "output_tokens": 104,
+        "total_tokens": 370,
+        "latency_ms": 0.36,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "unknown",
+        "input_tokens": 94,
+        "output_tokens": 41,
+        "total_tokens": 135,
+        "latency_ms": 0.28,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "reasoning",
+        "node_name": "investigation:generate_hypotheses",
+        "input_tokens": 2027,
+        "output_tokens": 119,
+        "total_tokens": 2146,
+        "latency_ms": 0.93,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "reasoning",
+        "node_name": "investigation:plan_investigation",
+        "input_tokens": 1583,
+        "output_tokens": 508,
+        "total_tokens": 2091,
+        "latency_ms": 0.75,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "reasoning",
+        "node_name": "investigation:plan_investigation",
+        "input_tokens": 1722,
+        "output_tokens": 564,
+        "total_tokens": 2286,
+        "latency_ms": 0.89,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "unknown",
+        "input_tokens": 86,
+        "output_tokens": 71,
+        "total_tokens": 157,
+        "latency_ms": 0.36,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "unknown",
+        "input_tokens": 75,
+        "output_tokens": 36,
+        "total_tokens": 111,
+        "latency_ms": 0.29,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "unknown",
+        "input_tokens": 75,
+        "output_tokens": 36,
+        "total_tokens": 111,
+        "latency_ms": 0.42,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "unknown",
+        "input_tokens": 76,
+        "output_tokens": 40,
+        "total_tokens": 116,
+        "latency_ms": 0.26,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "unknown",
+        "input_tokens": 76,
+        "output_tokens": 40,
+        "total_tokens": 116,
+        "latency_ms": 0.26,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "unknown",
+        "input_tokens": 75,
+        "output_tokens": 53,
+        "total_tokens": 128,
+        "latency_ms": 0.27,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "unknown",
+        "input_tokens": 75,
+        "output_tokens": 53,
+        "total_tokens": 128,
+        "latency_ms": 0.26,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "reasoning",
+        "node_name": "investigation:analyze_evidence",
+        "input_tokens": 4980,
+        "output_tokens": 677,
+        "total_tokens": 5657,
+        "latency_ms": 1.86,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "reasoning",
+        "node_name": "investigation:evaluate_hypotheses",
+        "input_tokens": 4185,
+        "output_tokens": 144,
+        "total_tokens": 4329,
+        "latency_ms": 1.52,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "reasoning",
+        "node_name": "investigation:answer_question",
+        "input_tokens": 4875,
+        "output_tokens": 518,
+        "total_tokens": 5393,
+        "latency_ms": 1.93,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "reasoning",
+        "node_name": "investigation:synthesize_report",
+        "input_tokens": 3782,
+        "output_tokens": 472,
+        "total_tokens": 4254,
+        "latency_ms": 1.57,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "grounding:extract_claims",
+        "input_tokens": 545,
+        "output_tokens": 372,
+        "total_tokens": 917,
+        "latency_ms": 0.35,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "grounding:assess_claim",
+        "input_tokens": 1357,
+        "output_tokens": 191,
+        "total_tokens": 1548,
+        "latency_ms": 0.66,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "grounding:assess_claim",
+        "input_tokens": 1583,
+        "output_tokens": 191,
+        "total_tokens": 1774,
+        "latency_ms": 0.76,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "grounding:assess_claim",
+        "input_tokens": 2707,
+        "output_tokens": 176,
+        "total_tokens": 2883,
+        "latency_ms": 1.12,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "grounding:assess_claim",
+        "input_tokens": 2576,
+        "output_tokens": 145,
+        "total_tokens": 2721,
+        "latency_ms": 1.06,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      }
+    ]
+  },
+  "direct_answer": {
+    "items": [
+      {
+        "label": "Creator",
+        "value": "AetherStream (CR-208), tier=Partner, kyc_status=PENDING, watch_hours_q3=48200",
+        "citations": [
+          "[SQL: creators:CR-208]"
+        ],
+        "evidence_ids": [
+          "query_sql-2-c67dd89bb7"
+        ]
+      },
+      {
+        "label": "Amount",
+        "value": "Net ₹4,20,000 = Gross ₹6,00,000 minus platform fee ₹1,80,000 (30.0%) (PAY-8801, status=PAID, paid_at=2026-10-05T10:00:00Z)",
+        "citations": [
+          "[SQL: payouts:PAY-8801]"
+        ],
+        "evidence_ids": [
+          "query_sql-3-27b80a21e7"
+        ]
+      },
+      {
+        "label": "Approver",
+        "value": "Priya Sharma (EMP-040), Finance Operations Lead",
+        "citations": [
+          "[SQL: payouts:PAY-8801]",
+          "[SQL: employees:EMP-040]"
+        ],
+        "evidence_ids": [
+          "query_sql-3-27b80a21e7",
+          "query_sql-4-4f2a8fe483"
+        ]
+      },
+      {
+        "label": "Rule versus record",
+        "value": "Rule: \"DEPARTMENTAL LEADERSHIP & KEY ESCALATION CONTACTS Emp ID Name Role Email Subnet IP --------+--------------------+------------------------------+----------------------------+------------ EMP-001 Siddharth Kapoor VP of Partnerships siddharth.kapoor@mwi.in 10.42.1.10 EMP-002 Meera Krishnan VP of Engineering meera.krishnan@mwi.in 10.42.1.11 EMP-015 Kabir Deshmukh On-Call SRE Lead kabir.deshmukh@mwi.in 10.42.4.15 EMP-022 Vikram Mehta Release Manager vikram.mehta@mwi.in 10.42.3.22 EMP-031 Arjun Sen Senior Account Manager arjun.sen@mwi.in 10.42.6.31 EMP-040 Priya Sharma Finance Operations Lead priya.sharma@mwi.in 10.42.7.40 EMP-050 Amrita Mahajan Legal Counsel amrita.mahajan@mwi.in 10.42.10.63 EMP-054 Devika Nair Moderation Lead devika.nair@mwi.in 10.42.5.54 EMP-087 Ananya Rao DevOps Engineer ananya.rao@mwi.in 10.42.8.87 EMP-104 Rohan Verma Junior SRE rohan.verma@mwi.in 10.42.8.104 EMP-119 Karan Malhotra Trust & Safety Analyst karan.malhotra@mwi.in 10.42.5.119 EMP-125 Sneha Kulkarni PR & Comms Manager sneha.kulkarni@mwi.in 10.42.9.125\" [DOC: support_escalation_contacts.txt#2. DEPARTMENTAL LEADERSHIP & KEY ESCALATION CONTACTS] versus Record: creator_id=CR-208, handle=AetherStream, tier=Partner, watch_hours_q3=48200, kyc_status=PENDING, ad_split_pct=70 [SQL: creators:CR-208]",
+        "citations": [
+          "[DOC: support_escalation_contacts.txt#2. DEPARTMENTAL LEADERSHIP & KEY ESCALATION CONTACTS]",
+          "[SQL: creators:CR-208]"
+        ],
+        "evidence_ids": [
+          "50f038e349d7096b199dec83",
+          "query_sql-2-c67dd89bb7"
+        ]
+      },
+      {
+        "label": "Requester and reason",
+        "value": "Subject: Re: Q3 Partner Payout Batch — Exception Release for CR-208 (AetherStream)\nFrom: priya.sharma@mwi.in\nTo: arjun.sen@mwi.in\nCc: karthik.shukla@mwi.in\nDate: 2026-10-05T10:05:00Z\n\nHi Arjun,\n\nConfirming that Finance Operations has released the Q3 Partner disbursement for AetherStream (CR-208) as an exceptional batch | Subject: Q3 Partner Payout Batch — Exception Release for CR-208 (AetherStream)\nFrom: arjun.sen@mwi.in\nTo: priya.sharma@mwi.in\nCc: karthik.shukla@mwi.in\nDate: 2026-10-05T09:15:00Z\n\nHi Priya,\n\nAhead of today's 10:00 UTC Q3 Partner disbursement batch, I am writing to request an operational release for AetherStream (CR-208",
+        "citations": [
+          "[EMAIL: EM-0014]",
+          "[EMAIL: EM-0013]"
+        ],
+        "evidence_ids": [
+          "457b7d89fcc59a11f03eaf48",
+          "37d0e70d34350e99365976ff"
+        ]
+      },
+      {
+        "label": "Corroboration",
+        "value": "[#CH-06 | 2026-10-05T11:30:00Z] U-005: uh wait — saw PAY-8801 (`4,20,000` INR net) just went PAID for CR-208 (AetherStream), did his KYC finally verify? | [#CH-06 | 2026-09-19T12:10:00Z] U-014: checking Q3 Partner eligibility list: CR-208 (AetherStream) is top of the leaderboard at ~48k watch hours!",
+        "citations": [
+          "[SLACK: SL-0196]",
+          "[SLACK: SL-0158]"
+        ],
+        "evidence_ids": [
+          "8198741e1dce554b3bebf515",
+          "81b1b25a6337ad9247178ed3"
+        ]
+      }
+    ],
+    "summary": "Creator: AetherStream (CR-208), tier=Partner, kyc_status=PENDING, watch_hours_q3=48200 [SQL: creators:CR-208] Amount: Net ₹4,20,000 = Gross ₹6,00,000 minus platform fee ₹1,80,000 (30.0%) (PAY-8801, status=PAID, paid_at=2026-10-05T10:00:00Z) [SQL: payouts:PAY-8801] Approver: Priya Sharma (EMP-040), Finance Operations Lead [SQL: payouts:PAY-8801] [SQL: employees:EMP-040] Rule versus record: Rule: \"DEPARTMENTAL LEADERSHIP & KEY ESCALATION CONTACTS Emp ID Name Role Email Subnet IP --------+--------------------+------------------------------+----------------------------+------------ EMP-001 Siddhar",
+    "confidence": 0.53,
+    "gaps": []
+  },
+  "tool_mode": "real",
+  "data_ready": true,
+  "degraded_local_model": false,
+  "debug_trace": {
+    "llm_by_node": {
+      "investigation:understand_question": {
+        "calls": 1,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 266,
+        "output_tokens": 104,
+        "total_tokens": 370
+      },
+      "unknown": {
+        "calls": 8,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 632,
+        "output_tokens": 370,
+        "total_tokens": 1002
+      },
+      "investigation:generate_hypotheses": {
+        "calls": 1,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 2027,
+        "output_tokens": 119,
+        "total_tokens": 2146
+      },
+      "investigation:plan_investigation": {
+        "calls": 2,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 3305,
+        "output_tokens": 1072,
+        "total_tokens": 4377
+      },
+      "investigation:analyze_evidence": {
+        "calls": 1,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 4980,
+        "output_tokens": 677,
+        "total_tokens": 5657
+      },
+      "investigation:evaluate_hypotheses": {
+        "calls": 1,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 4185,
+        "output_tokens": 144,
+        "total_tokens": 4329
+      },
+      "investigation:answer_question": {
+        "calls": 1,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 4875,
+        "output_tokens": 518,
+        "total_tokens": 5393
+      },
+      "investigation:synthesize_report": {
+        "calls": 1,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 3782,
+        "output_tokens": 472,
+        "total_tokens": 4254
+      },
+      "grounding:extract_claims": {
+        "calls": 1,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 545,
+        "output_tokens": 372,
+        "total_tokens": 917
+      },
+      "grounding:assess_claim": {
+        "calls": 4,
+        "providers": [
+          "gemini:gemini-3.5-flash-lite"
+        ],
+        "input_tokens": 8223,
+        "output_tokens": 703,
+        "total_tokens": 8926
+      }
+    },
+    "llm_calls": [
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "investigation:understand_question",
+        "input_tokens": 266,
+        "output_tokens": 104,
+        "total_tokens": 370,
+        "latency_ms": 0.36,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "unknown",
+        "input_tokens": 94,
+        "output_tokens": 41,
+        "total_tokens": 135,
+        "latency_ms": 0.28,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "reasoning",
+        "node_name": "investigation:generate_hypotheses",
+        "input_tokens": 2027,
+        "output_tokens": 119,
+        "total_tokens": 2146,
+        "latency_ms": 0.93,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "reasoning",
+        "node_name": "investigation:plan_investigation",
+        "input_tokens": 1583,
+        "output_tokens": 508,
+        "total_tokens": 2091,
+        "latency_ms": 0.75,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "reasoning",
+        "node_name": "investigation:plan_investigation",
+        "input_tokens": 1722,
+        "output_tokens": 564,
+        "total_tokens": 2286,
+        "latency_ms": 0.89,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "unknown",
+        "input_tokens": 86,
+        "output_tokens": 71,
+        "total_tokens": 157,
+        "latency_ms": 0.36,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "unknown",
+        "input_tokens": 75,
+        "output_tokens": 36,
+        "total_tokens": 111,
+        "latency_ms": 0.29,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "unknown",
+        "input_tokens": 75,
+        "output_tokens": 36,
+        "total_tokens": 111,
+        "latency_ms": 0.42,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "unknown",
+        "input_tokens": 76,
+        "output_tokens": 40,
+        "total_tokens": 116,
+        "latency_ms": 0.26,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "unknown",
+        "input_tokens": 76,
+        "output_tokens": 40,
+        "total_tokens": 116,
+        "latency_ms": 0.26,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "unknown",
+        "input_tokens": 75,
+        "output_tokens": 53,
+        "total_tokens": 128,
+        "latency_ms": 0.27,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "unknown",
+        "input_tokens": 75,
+        "output_tokens": 53,
+        "total_tokens": 128,
+        "latency_ms": 0.26,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "reasoning",
+        "node_name": "investigation:analyze_evidence",
+        "input_tokens": 4980,
+        "output_tokens": 677,
+        "total_tokens": 5657,
+        "latency_ms": 1.86,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "reasoning",
+        "node_name": "investigation:evaluate_hypotheses",
+        "input_tokens": 4185,
+        "output_tokens": 144,
+        "total_tokens": 4329,
+        "latency_ms": 1.52,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "reasoning",
+        "node_name": "investigation:answer_question",
+        "input_tokens": 4875,
+        "output_tokens": 518,
+        "total_tokens": 5393,
+        "latency_ms": 1.93,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "reasoning",
+        "node_name": "investigation:synthesize_report",
+        "input_tokens": 3782,
+        "output_tokens": 472,
+        "total_tokens": 4254,
+        "latency_ms": 1.57,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "grounding:extract_claims",
+        "input_tokens": 545,
+        "output_tokens": 372,
+        "total_tokens": 917,
+        "latency_ms": 0.35,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "grounding:assess_claim",
+        "input_tokens": 1357,
+        "output_tokens": 191,
+        "total_tokens": 1548,
+        "latency_ms": 0.66,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "grounding:assess_claim",
+        "input_tokens": 1583,
+        "output_tokens": 191,
+        "total_tokens": 1774,
+        "latency_ms": 0.76,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "grounding:assess_claim",
+        "input_tokens": 2707,
+        "output_tokens": 176,
+        "total_tokens": 2883,
+        "latency_ms": 1.12,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "task": "fast",
+        "node_name": "grounding:assess_claim",
+        "input_tokens": 2576,
+        "output_tokens": 145,
+        "total_tokens": 2721,
+        "latency_ms": 1.06,
+        "cached": true,
+        "local_ollama": false,
+        "success": true,
+        "error_type": null,
+        "error_detail": null
+      }
+    ],
+    "tool_calls": [
+      {
+        "iteration": 0,
+        "tool_name": "search_documents",
+        "arguments": {
+          "query": "Which creator received a major Q3 payout despite failing mandatory onboarding requirements? How much was paid, and who approved it?",
+          "k": 5
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "DOC": 5
+        }
+      },
+      {
+        "iteration": 0,
+        "tool_name": "query_sql",
+        "arguments": {
+          "question": "Which creator received a major Q3 payout despite failing mandatory onboarding requirements? How much was paid, and who approved it?",
+          "max_rows": 25,
+          "use_llm": false
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "SQL": 4
+        }
+      },
+      {
+        "iteration": 1,
+        "tool_name": "query_sql",
+        "arguments": {
+          "question": "Select all columns from creators table where creator_id = 'CR-208'",
+          "max_rows": 10,
+          "use_llm": false
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "SQL": 2
+        }
+      },
+      {
+        "iteration": 1,
+        "tool_name": "query_sql",
+        "arguments": {
+          "question": "Select all columns from employees table where emp_id = 'EMP-040'",
+          "max_rows": 10,
+          "use_llm": false
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "SQL": 1
+        }
+      },
+      {
+        "iteration": 1,
+        "tool_name": "search_comms",
+        "arguments": {
+          "query": "PAY-8801 OR AetherStream OR CR-208",
+          "k": 10
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "SLACK": 8,
+          "EMAIL": 2
+        }
+      },
+      {
+        "iteration": 1,
+        "tool_name": "search_comms",
+        "arguments": {
+          "query": "CR-208",
+          "k": 10
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "SLACK": 8,
+          "EMAIL": 2
+        }
+      },
+      {
+        "iteration": 1,
+        "tool_name": "search_documents",
+        "arguments": {
+          "query": "CR-208",
+          "k": 4
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "DOC": 4
+        }
+      },
+      {
+        "iteration": 1,
+        "tool_name": "resolve_entity",
+        "arguments": {
+          "name_or_id": "CR-208"
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "SQL": 2
+        }
+      },
+      {
+        "iteration": 1,
+        "tool_name": "search_logs",
+        "arguments": {
+          "query": "CR-208",
+          "limit": 20
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "LOG": 20
+        }
+      },
+      {
+        "iteration": 1,
+        "tool_name": "search_comms",
+        "arguments": {
+          "query": "PAY-8801",
+          "k": 10
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "SLACK": 8,
+          "EMAIL": 2
+        }
+      },
+      {
+        "iteration": 1,
+        "tool_name": "search_documents",
+        "arguments": {
+          "query": "PAY-8801",
+          "k": 4
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "DOC": 4
+        }
+      },
+      {
+        "iteration": 1,
+        "tool_name": "resolve_entity",
+        "arguments": {
+          "name_or_id": "PAY-8801"
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "SQL": 3
+        }
+      },
+      {
+        "iteration": 1,
+        "tool_name": "search_logs",
+        "arguments": {
+          "query": "PAY-8801",
+          "limit": 20
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {}
+      },
+      {
+        "iteration": 1,
+        "tool_name": "query_sql",
+        "arguments": {
+          "question": "Show payouts, creators, and employees approver details for PAY-8801",
+          "max_rows": 10,
+          "use_llm": false
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "SQL": 4
+        }
+      },
+      {
+        "iteration": 1,
+        "tool_name": "search_comms",
+        "arguments": {
+          "query": "EMP-040",
+          "k": 10
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "SLACK": 6,
+          "EMAIL": 4
+        }
+      },
+      {
+        "iteration": 1,
+        "tool_name": "search_documents",
+        "arguments": {
+          "query": "EMP-040",
+          "k": 4
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "DOC": 4
+        }
+      },
+      {
+        "iteration": 1,
+        "tool_name": "resolve_entity",
+        "arguments": {
+          "name_or_id": "EMP-040"
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "SQL": 1
+        }
+      },
+      {
+        "iteration": 1,
+        "tool_name": "search_logs",
+        "arguments": {
+          "query": "EMP-040",
+          "limit": 20
+        },
+        "success": true,
+        "error": null,
+        "evidence_by_type": {
+          "LOG": 20
+        }
+      }
+    ],
+    "pivot_tree": [
+      {
+        "depth": 1,
+        "entity_id": "CR-208",
+        "reason": "primary_entity",
+        "is_primary": true,
+        "new_evidence_count": 19,
+        "tools": [
+          "search_comms",
+          "search_documents",
+          "resolve_entity",
+          "search_logs"
+        ]
+      },
+      {
+        "depth": 1,
+        "entity_id": "PAY-8801",
+        "reason": "primary_entity",
+        "is_primary": true,
+        "new_evidence_count": 8,
+        "tools": [
+          "search_comms",
+          "search_documents",
+          "resolve_entity",
+          "search_logs",
+          "query_sql"
+        ]
+      },
+      {
+        "depth": 1,
+        "entity_id": "EMP-040",
+        "reason": "primary_entity",
+        "is_primary": true,
+        "new_evidence_count": 9,
+        "tools": [
+          "search_comms",
+          "search_documents",
+          "resolve_entity",
+          "search_logs"
+        ]
+      }
+    ],
+    "primary_vs_other_calls": {
+      "primary_pivot_calls": 13,
+      "other_pivot_calls": 0,
+      "total_tool_calls": 18
+    },
+    "evidence_by_type": {
+      "DOC": 15,
+      "SQL": 4,
+      "SLACK": 12,
+      "EMAIL": 5,
+      "LOG": 12
+    },
+    "pinned_evidence_ids": [
+      "query_sql-1-230c6abea9",
+      "query_sql-2-c67dd89bb7",
+      "query_sql-3-27b80a21e7",
+      "query_sql-4-4f2a8fe483"
+    ],
+    "dropped_evidence": [
+      {
+        "evidence_id": "4b810e8965ea04e1d139e7d7",
+        "source_type": "SLACK",
+        "citation": "[SLACK: SL-0592]",
+        "reason": "quota_full_lower_score:SLACK"
+      },
+      {
+        "evidence_id": "search_logs-13-8f961977f7",
+        "source_type": "LOG",
+        "citation": "[LOG: moderation_audit.log:1973]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-14-1ccac8a2cf",
+        "source_type": "LOG",
+        "citation": "[LOG: moderation_audit.log:2049]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-15-e3c6c2079a",
+        "source_type": "LOG",
+        "citation": "[LOG: moderation_audit.log:2062]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-16-b5b39d6159",
+        "source_type": "LOG",
+        "citation": "[LOG: moderation_audit.log:2086]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-17-e50cba61fa",
+        "source_type": "LOG",
+        "citation": "[LOG: moderation_audit.log:2108]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-18-f7bc68a285",
+        "source_type": "LOG",
+        "citation": "[LOG: moderation_audit.log:2144]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-19-a4636999be",
+        "source_type": "LOG",
+        "citation": "[LOG: moderation_audit.log:2243]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-20-531cd6af39",
+        "source_type": "LOG",
+        "citation": "[LOG: moderation_audit.log:2329]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "3ae99cc2b6b41eea293b5c07",
+        "source_type": "SLACK",
+        "citation": "[SLACK: SL-0342]",
+        "reason": "quota_evicted_lowest_score:SLACK"
+      },
+      {
+        "evidence_id": "25bf5b0bc1ea20d72134dd56",
+        "source_type": "SLACK",
+        "citation": "[SLACK: SL-0559]",
+        "reason": "quota_evicted_lowest_score:SLACK"
+      },
+      {
+        "evidence_id": "d606ea1bc009e2221b89c479",
+        "source_type": "SLACK",
+        "citation": "[SLACK: SL-0059]",
+        "reason": "quota_evicted_lowest_score:SLACK"
+      },
+      {
+        "evidence_id": "cf4d402d41252558dda14774",
+        "source_type": "SLACK",
+        "citation": "[SLACK: SL-0171]",
+        "reason": "quota_full_lower_score:SLACK"
+      },
+      {
+        "evidence_id": "1cbffb655ddf5d7dfdcf737d",
+        "source_type": "SLACK",
+        "citation": "[SLACK: SL-0599]",
+        "reason": "quota_full_lower_score:SLACK"
+      },
+      {
+        "evidence_id": "c68aec93627fad9249eba2bd",
+        "source_type": "SLACK",
+        "citation": "[SLACK: SL-0594]",
+        "reason": "quota_full_lower_score:SLACK"
+      },
+      {
+        "evidence_id": "f4d1702f16fcae8facc23094",
+        "source_type": "SLACK",
+        "citation": "[SLACK: SL-0595]",
+        "reason": "quota_evicted_lowest_score:SLACK"
+      },
+      {
+        "evidence_id": "8cd84069027981eb8b692743",
+        "source_type": "SLACK",
+        "citation": "[SLACK: SL-0271]",
+        "reason": "quota_evicted_lowest_score:SLACK"
+      },
+      {
+        "evidence_id": "3d8f47b2dace11489feb3278",
+        "source_type": "SLACK",
+        "citation": "[SLACK: SL-0467]",
+        "reason": "quota_evicted_lowest_score:SLACK"
+      },
+      {
+        "evidence_id": "9f35f780953d0073cb374cee",
+        "source_type": "SLACK",
+        "citation": "[SLACK: SL-0556]",
+        "reason": "quota_full_lower_score:SLACK"
+      },
+      {
+        "evidence_id": "cc5610dbb2d298a27221d523",
+        "source_type": "SLACK",
+        "citation": "[SLACK: SL-0530]",
+        "reason": "quota_full_lower_score:SLACK"
+      },
+      {
+        "evidence_id": "b2ce37a223a7af8c01ad3763",
+        "source_type": "SLACK",
+        "citation": "[SLACK: SL-0648]",
+        "reason": "quota_full_lower_score:SLACK"
+      },
+      {
+        "evidence_id": "search_logs-1-794cb73923",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:312]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-2-a883aeda1d",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:345]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-3-7d719c2ef5",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:461]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-4-9bc457f492",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:579]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-5-b05fe0405d",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:585]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-6-b0ae978bd2",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:638]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-7-d1252fa8b4",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:727]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-8-d2b2ac3a4f",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:852]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-9-e133c60501",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:861]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-10-71d3792269",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:862]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-11-c862c7746f",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:917]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-12-b49de9dbf7",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:918]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-13-565e3ceead",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:1085]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-14-bfd1b63594",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:1125]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-15-85e95edb14",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:1144]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-16-0d444f3ebe",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:1218]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-17-33685f7a1f",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:1226]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-18-8c0d4b6f31",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:1239]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-19-765e8098a3",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:1288]",
+        "reason": "quota_full_lower_score:LOG"
+      },
+      {
+        "evidence_id": "search_logs-20-64c2c6da64",
+        "source_type": "LOG",
+        "citation": "[LOG: auth_access.log:1364]",
+        "reason": "quota_full_lower_score:LOG"
+      }
+    ],
+    "degraded_local_model": false
+  }
+}

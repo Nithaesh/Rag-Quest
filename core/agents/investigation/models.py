@@ -82,10 +82,22 @@ class DirectAnswerItem(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list)
 
 
+class DirectAnswerSupport(BaseModel):
+    """One sentence of supporting evidence attached to a canonical citation."""
+
+    text: str = Field(..., min_length=1)
+    source_type: str = "DOC"
+    citations: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
 class DirectAnswer(BaseModel):
     """Structured direct answer to who/what/how much/who approved/when sub-questions."""
 
     items: list[DirectAnswerItem] = Field(default_factory=list)
+    headline: list[DirectAnswerItem] = Field(default_factory=list)
+    supporting: list[DirectAnswerSupport] = Field(default_factory=list)
+    policy_checks: list[str] = Field(default_factory=list)
     summary: str = ""
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     gaps: list[str] = Field(default_factory=list)
@@ -116,6 +128,9 @@ class InvestigationReport(BaseModel):
     budget_exhausted: bool = False
     grounded_conclusion: str = ""
     grounding_summary: dict[str, Any] = Field(default_factory=dict)
+    timeline: list[dict[str, Any]] = Field(default_factory=list)
+    policy_checks: list[str] = Field(default_factory=list)
+    diagnostics: dict[str, Any] = Field(default_factory=dict)
     limitations: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)

@@ -110,28 +110,37 @@ RULES:
 - Never invent tool names or filter keys.
 """
 
-DIRECT_ANSWER_PROMPT = """Answer the investigation question directly and concisely by decomposing
-it into sub-questions:
-- Who / what is involved?
-- How much / what metrics?
-- Who approved or authorised it?
-- Who requested it, and why (e.g. exception request, pending reason, timing context)?
-- Policy comparison (`Rule: "<verbatim whole sentence>" [DOC: ...] versus Record: <field>=<value> [SQL: ...]`)
-using ONLY the Retrieved Evidence below.
+DIRECT_ANSWER_PROMPT = """Answer the investigation question directly and concisely using ONLY
+the Retrieved Evidence below.
+
+Return valid JSON in exactly this shape:
+{{
+  "headline": [
+    {{"label": "short label", "text": "one sentence", "evidence_ids": ["E1", "E2"]}}
+  ],
+  "supporting": [
+    {{"text": "one sentence of supporting evidence", "evidence_ids": ["E1"]}}
+  ],
+  "gaps": ["user-relevant fact that could not be confirmed"]
+}}
 
 STRICT RULES:
-- Attach ONLY citations whose evidence text directly supports THAT specific item's facts (never
-  attach unrelated or blanket citations to every item).
-- Use ONLY verbatim canonical citations (`[SQL: <table>:<pk>]`, `[DOC: <file>#<page_or_section>]`,
-  `[EMAIL: <id>]`, `[SLACK: <id>]`, `[LOG: <file>:<line>]`) and NEVER internal evidence IDs.
-- Fill "Who requested it, and why?" ONLY from EMAIL, SLACK, or LOG evidence with citations; if
-  not found in retrieved evidence, record it in `gaps`.
-- Format Indian Rupee amounts with Indian digit grouping (e.g. ₹4,20,000).
-- NEVER invent IDs, names, numbers, or citations.
+- Produce 3 to 4 headline bullets. Each bullet is ONE short sentence and covers a distinct
+  part of the question: entity, amount/metric, approval/requester, or policy/control finding.
+- Use evidence reference IDs exactly as shown (E1, E2, ...). The application renders the
+  canonical citations in code. Do NOT write citation brackets in `text`.
+- Every bullet must cite at least one evidence reference that directly supports that sentence.
+  Never attach unrelated or blanket references.
+- Include 4 to 12 supporting bullets. Each is ONE sentence and cites the evidence it came from.
+- Do not invent IDs, names, numbers, dates, or rules. Do not repeat a fact in multiple bullets.
+- Do not write "Grounded record from", "Extractive summary", or processing notes.
+- Policy/control checks must quote the rule sentence verbatim and compare it with a retrieved
+  record value; if no rule can be checked, say so in `gaps`, not in a headline.
+- Format Indian Rupee amounts with Indian digit grouping.
 
 Question: {question}
 
-Retrieved Evidence:
+Retrieved Evidence (reference IDs map to canonical citations):
 {evidence_block}
 """
 

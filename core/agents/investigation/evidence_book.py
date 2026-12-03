@@ -81,6 +81,9 @@ class EvidenceBook:
             return False
 
         item = dict(raw_item)
+        raw_content_check = str(item.get("content") or item.get("text") or "").strip()
+        if raw_content_check.startswith("Grounded record from"):
+            return False
         norm_type = _normalize_source_type(str(item.get("source_type") or ""))
         eff_score = self._effective_score(
             item, pinned=(pinned or norm_type == "SQL" and pinned), pivot_ids=pivot_ids

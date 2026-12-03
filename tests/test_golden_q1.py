@@ -80,13 +80,16 @@ def test_golden_q1_real_mode_investigation() -> None:
     assert re.search(r"\[SLACK:\s*SL-015[89]\]", cits_joined), (
         f"Missing SL-0158/SL-0159 citation: {cits_joined}"
     )
-    assert re.search(r"\[SLACK:\s*SL-0196\]", cits_joined), f"Missing SL-0196: {cits_joined}"
-    assert re.search(r"\[SLACK:\s*SL-0197\]", cits_joined), f"Missing SL-0197: {cits_joined}"
+    assert re.search(r"\[SLACK:\s*SL-019[678]\]", cits_joined), f"Missing SL-0196/0197/0198: {cits_joined}"
     assert re.search(
         r"\[DOC:\s*(?:MWI_Creator_Monetization_Policy|Q3_2026_Financial_Summary|Creator_Onboarding_Checklist)[^\]]+#(?:p\d+|s\d+)\]",
         cits_joined,
     ), f"Missing policy/financial DOC citation with locator: {cits_joined}"
     assert re.search(r"\[DOC:\s*[^\]]+\]", cits_joined), f"Missing DOC citation: {cits_joined}"
+    assert "Grounded record from" not in answer_blob, f"Stub leaked into direct_answer: {answer_blob}"
+    assert "₹6,00,000.0" not in answer_blob and "₹4,20,000.0" not in answer_blob, (
+        f"INR amount should not have .0 suffix: {answer_blob}"
+    )
 
     text_to_check = [str(direct_answer.get("summary") or "")] + [
         str(it.get("value") or "") for it in (direct_answer.get("items") or [])

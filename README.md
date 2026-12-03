@@ -1,115 +1,147 @@
 # RagQuest
 
-Enterprise RAG-based investigation system (30-hour hackathon project).
+Enterprise multi-source RAG investigation system built with **Python 3.11+**, **LangGraph**, **FastAPI**, and **React (TypeScript + Vite)**.
 
-> **Current Status:** Stage 1 (LLM Infrastructure in `core/llm/`), Stage 2 (Central Tool Registry in `core/agents/tool_registry.py`), Stage 3 (LangGraph Q&A Agent in `core/agents/qa_graph.py`), and Stage 4 (FastAPI + SSE Backend in `apps/api/`) are implemented.
-> Modules for ingestion, retrieval, structured data, evidence verification, and frontend are scaffolded for team integration.
+RagQuest investigates complex operational, financial, and security questions across structured databases (SQLite / DuckDB), unstructured documents (PDF, DOCX, Markdown, Text), communications (Email, Slack), and audit/system logs—producing citation-grounded reports with timelines, policy/control violation checks, and verifiable evidence drawers.
 
-## Requirements
+---
 
-- **Python:** 3.11+ (Developer B verified on `Python 3.12.0`)
-- **OS:** Windows (PowerShell) or Linux/macOS
-- **Package manager:** `uv` (recommended) or `pip`
+## Key Features
 
-## Environment Setup (Windows PowerShell)
+- **Data-First LangGraph Investigation (`core/agents/investigation/`):**
+  - Runs preflight readiness checks (`core/agents/preflight.py`) and explores structured + unstructured sources (`explore_data`, `pivot_on_entities`) before forming or refining hypotheses.
+  - Scoped entity resolution and multi-hop pivoting across SQL rows, emails, Slack threads, logs, and policy documents.
+  - Deterministic, citation-grounded answer composition (`core/agents/investigation/answer_composer.py`) paired with structured LLM synthesis (`gemini`, `groq`, or local `ollama` via `core/llm/`).
+- **Canonical Citation Enforcement (`core/agents/tool_models.py`, `core/agents/investigation/citations.py`):**
+  - Every claim is backed by verified evidence IDs and formatted using canonical locators:
+    - `[DOC: <file>#p<page_or_section>]`
+    - `[SQL: <table>:<primary_key>]`
+    - `[LOG: <file>:<line>]`
+    - `[EMAIL: <id>]`
+    - `[SLACK: <id>]`
+- **Multi-Source Retrieval & Structured Intelligence (`core/retrieval/`, `core/structured/`, `core/entities/`, `core/evidence/`):**
+  - Hybrid dense (Qdrant) + lexical (SQLite FTS5) retrieval with Slack/email thread expansion and actor resolution.
+  - Read-only DuckDB analytical SQL execution with `sqlglot` AST validation (`core/structured/validate.py`) and NL-to-SQL (`core/structured/nl2sql.py`).
+  - Line-preserving log search and UTC timeline construction.
+- **FastAPI + SSE Backend (`apps/api/`) & React Frontend (`apps/web/`):**
+  - Real-time investigation streaming (`/api/investigate`, `/api/investigate/{run_id}/stream`), readiness diagnostics (`/api/health/readiness`), debug traces (`/api/investigate/{run_id}/debug`), and live source file upload + ingestion (`/api/sources/upload`).
+  - Interactive React UI with Investigation view, Report export (Markdown / HTML), Evidence drawer, and Diagnostics panel.
 
-1. Create and activate the virtual environment:
+---
+
+## Project Structure
+
+```text
+RagQuest/
+├── apps/
+│   ├── api/                # FastAPI backend, schemas, SSE investigation & chat routes
+│   └── web/                # React + TypeScript + Vite + Tailwind frontend
+├── config/                 # LLM, calendar, and runtime YAML configs
+├── core/
+│   ├── agents/             # Tool registry, preflight, QA graph, LangGraph investigation pipeline
+│   ├── entities/           # Entity resolution & UTC timeline builders
+│   ├── evidence/           # Evidence store, verification, provenance, contradictions
+│   ├── ingestion/          # Document, email, Slack, and log ingestion pipelines
+│   ├── llm/                # Provider factory (Gemini, Groq, Ollama), retries, caching, audit
+│   ├── retrieval/          # FTS5, Qdrant dense search, and unified retrieval tools
+│   └── structured/         # Dataset profiling, DuckDB store, NL2SQL, SQL validation
+├── data/                   # Raw datasets (data/raw/) and generated stores (data/store/)
+├── docs/                   # Architecture, integration, and setup documentation
+├── packages/contracts/     # Shared data contracts
+├── scripts/                # Ingestion (ingest_all.py), profiling, smoke checks
+└── tests/                  # Unit, integration, golden Q1/Q2, and generalization tests
+```
+
+---
+
+## Setup & Installation
+
+### 1. Python Environment (Windows PowerShell)
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-```
-
-> Note: If PowerShell script execution policy blocks `Activate.ps1`, invoke `.\.venv\Scripts\python.exe` directly.
-
-2. Install dependencies from `pyproject.toml`:
-
-```powershell
-# Using uv
 uv pip install --python .\.venv\Scripts\python.exe -e ".[dev]"
-
-# Or using pip
-python -m pip install --upgrade pip
-pip install -e ".[dev]"
+# Or with pip:
+# python -m pip install --upgrade pip
+# pip install -e ".[dev]"
 ```
 
-## Configuration
+### 2. Environment Variables
 
-1. Copy `.env.example` to `.env`:
+Copy `.env.example` to `.env` and configure your LLM provider and dataset paths:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-2. Add your provider API keys in `.env` (never commit `.env` to Git):
+Key variables in `.env` (defaults in `config/llm.yaml`):
+- `TOOL_MODE=real` (uses real local SQLite/DuckDB, Qdrant, FTS5, and log stores)
+- `LLM_PRIMARY_PROVIDER=gemini` (or `groq`, `ollama`)
+- `GEMINI_API_KEY` / `GROQ_API_KEY` / `OLLAMA_BASE_URL`
+- `LLM_GEMINI_FAST_MODEL` / `LLM_GEMINI_REASONING_MODEL`
 
-- `GEMINI_API_KEY`: API key for Google Gemini (primary provider)
-- `GROQ_API_KEY`: API key for Groq (fallback provider)
-- `OLLAMA_BASE_URL`: Optional local Ollama server URL (defaults to `http://localhost:11434`)
-
-Default model names, retry bounds, and cache settings live in `config/llm.yaml` and can be overridden in `.env`. See [docs/llm_setup.md](docs/llm_setup.md), [docs/tool_registry.md](docs/tool_registry.md), [docs/qa_agent.md](docs/qa_agent.md), and [docs/api_setup.md](docs/api_setup.md) for details.
-
-- `TOOL_MODE`: Controls Stage 2 tool execution mode (`mock` by default, or `real` once Developer A/B implementations are registered).
-
-## Quick Usage
-
-```python
-from core.llm.factory import get_llm
-
-llm = get_llm(task="fast")
-response = llm.invoke("Explain what RAG means.")
-
-print(response.content)
-```
-
-## Developer B — Structured & Cross-Source Intelligence (Divisions 1–5)
-
-### Scope & Implemented Modules
-- **Division 1 — Read-Only Profiling (`core/structured/profile.py`, `scripts/profile_dataset.py`):** Recursive discovery, BOM/CSV/JSON/DOCX/PDF format detection, SQLite integrity/FK/relationship profiling, timezone/ambiguity checks, and sanitized Markdown/JSON summaries (`data/profile/`).
-- **Division 2 — Analytical Storage & Structured Loaders (`core/structured/duckdb_store.py`, `logs.py`, `comms_loader.py`, `schema.py`):** Atomic SQLite-to-DuckDB import (`22,927` cells across `3,299` rows, `11` tables), physical-line-preserving log parsing (`48,000` records across `6` files), and email/Slack ingestion (`200` emails, `650` Slack messages).
-- **Division 3 — Schema Cards, NL-to-SQL & Safe Execution (`core/structured/schema.py`, `validate.py`, `nl2sql.py`, `tools.py`):** Bounded schema cards, lexical + `sqlglot` AST + allowlist + `?` parameter validation, timeout cancellation, deterministic pattern NL-to-SQL (`generator_fn` hook for Dev C), and `ToolResponse` facades (`get_schema_cards`, `query_sql`, `run_validated_sql`, `search_logs`).
-- **Division 4 — Entity Resolution & UTC Timelines (`core/entities/resolve.py`, `core/entities/timeline.py`):** 3-tier deterministic entity resolution (`9,279` canonical IDs, strict record-vs-person separation, no fuzzy auto-merge) and UTC chronological timelines preserving unparsed/ambiguous events (`resolve_entity`, `build_timeline`).
-- **Division 5 — Evidence Store, Verification, Provenance & Contradictions (`core/evidence/store.py`, `verify.py`, `provenance.py`, `contradictions.py`):** Bounded `EV-SRC`/`EV-QRY`/`EV-AGG` store, read-only locator verification (`[SQL:]`, `[LOG:]`, `[EMAIL:]`, `[SLACK:]`; `[DOC:]` explicitly delegated to Dev A), `Decimal`-exact provenance, and non-adjudicated contradiction candidate detection.
-
-### Setup & Test Commands (Developer B)
-Requires `.venv` with Python `3.11+` (`3.12.0` verified), `duckdb>=2.0.1`, and `sqlglot>=30.36.0`, plus the local gitignored MWI dataset under `data/raw/mwi_dataset/`:
+### 3. Frontend Dependencies
 
 ```powershell
-# Profile dataset read-only (writes gitignored data/profile/*)
+cd apps/web
+npm install
+```
+
+---
+
+## Data Ingestion
+
+Place raw dataset files under `data/raw/` (or upload via the UI `/api/sources/upload`) and build the FTS5, Qdrant, and DuckDB stores:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\ingest_all.py
+```
+
+Optional read-only dataset profiling:
+
+```powershell
 .\.venv\Scripts\python.exe scripts\profile_dataset.py
-
-# Run complete Developer B regression suite (61 tests across 12 modules)
-.\.venv\Scripts\python.exe -m unittest tests.test_profile tests.test_duckdb_store tests.test_logs tests.test_comms_loader tests.test_sql_validation tests.test_entities tests.test_timeline tests.test_evidence_store tests.test_evidence_verify tests.test_provenance tests.test_contradictions tests.test_semantic_and_workflows -v
-
-# Run Division 1 exhaustive profiler & CLI suite alone (18 tests)
-.\.venv\Scripts\python.exe -m unittest tests.test_profile -v
 ```
 
-### Documentation & Integration Status
-- **Integration & Contract Guides:** [`docs/developer_b_integration_handoff.md`](docs/developer_b_integration_handoff.md), [`docs/cross_developer_integration_contract.md`](docs/cross_developer_integration_contract.md), [`docs/developer_b_testing_guide.md`](docs/developer_b_testing_guide.md), [`docs/developer_b_known_issues.md`](docs/developer_b_known_issues.md), [`docs/data_dictionary.md`](docs/data_dictionary.md).
-- **Known Integration Limitations:** Division 6 Pydantic `ToolResult` / `Evidence` adapters (`extra="forbid"` inputs), external LLM `generator_fn` wiring, `[DOC: ...]` delegation with Developer A, `INT-07` CSV header line `1` agreement, and unified `.venv` dependency installation (`pytest`, `pydantic`, `langchain*` blocked offline by proxy `HTTP 407`) remain pending. Division 1 passed exhaustive validation (`PASS WITH LIMITATIONS`, `18/18`); exhaustive Batches 2–5 (Divisions 2–5 deep stress validation) remain pending beyond the `61/61` regression suite.
+---
 
-## Smoke Check & Verification
+## Running the App
 
-Run the Stage 1 smoke check:
-
-```powershell
-.\.venv\Scripts\python.exe scripts/llm_smoke_check.py
-```
-
-Run the lightweight unit tests and linter:
-
-```powershell
-.\.venv\Scripts\pytest.exe -v
-.\.venv\Scripts\ruff.exe check .
-```
-
-## FastAPI Backend (Stage 4)
-
-Start the local API server:
+Start the FastAPI backend:
 
 ```powershell
 .\.venv\Scripts\uvicorn.exe apps.api.main:app --reload --port 8000
 ```
 
-See [docs/api_setup.md](docs/api_setup.md) for `/health`, `/api/chat`, and `/api/chat/stream` (SSE) details.
+Start the React frontend (in a separate terminal):
+
+```powershell
+cd apps/web
+npm run dev
+```
+
+Key API endpoints:
+- `GET /health` & `GET /api/health/readiness` — store and LLM readiness checks
+- `POST /api/investigate` & `GET /api/investigate/{run_id}/stream` — start and stream an investigation
+- `GET /api/investigate/{run_id}/debug` — inspect node trace, evidence counts, and diagnostics
+- `POST /api/sources/upload` — upload and ingest new source files into `data/raw/`
+
+---
+
+## Testing, Linting & Build
+
+```powershell
+# Run unit & integration tests (fast, no live LLM calls)
+.\.venv\Scripts\pytest.exe -q --ignore=tests/test_golden_q1.py --ignore=tests/test_golden_q2.py
+
+# Run live end-to-end golden & generalization tests (sequentially, requires dataset + LLM)
+.\.venv\Scripts\pytest.exe tests/test_golden_q1.py tests/test_golden_q2.py -v
+
+# Lint Python code
+.\.venv\Scripts\ruff.exe check .
+
+# Build frontend
+cd apps/web
+npm run build
+```

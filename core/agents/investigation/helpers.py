@@ -13,22 +13,6 @@ _CAPITALIZED_NAME_RE = re.compile(r"\b([A-Z][a-z]{2,}\s+[A-Z][a-z]{2,})\b")
 _ID_TOKEN_RE = re.compile(r"\b([A-Z]{2,5}-\d+(?:-\d+)?)\b")
 _CURRENCY_RE = re.compile(r"(?:₹|\$|INR|USD)\s*([0-9][0-9,]*(?:\.[0-9]+)?)", re.IGNORECASE)
 
-_ALLOWED_PROPER_PHRASES = frozenset(
-    {
-        "media wave",
-        "wave interactive",
-        "trust safety",
-        "finance operations",
-        "creator monetization",
-        "cloud configuration",
-        "q1",
-        "q2",
-        "q3",
-        "q4",
-    }
-)
-
-
 def format_inr(amount: float | int | Decimal | str) -> str:
     """Format a numeric amount with Indian digit grouping (e.g. ``₹4,20,000``)."""
     try:
@@ -69,8 +53,6 @@ def validate_hypothesis_against_context(statement: str, context_text: str) -> li
             reasons.append(f"ungrounded ID '{id_tok}'")
 
     for name in _CAPITALIZED_NAME_RE.findall(statement):
-        if name.lower() in _ALLOWED_PROPER_PHRASES:
-            continue
         if name.lower() not in ctx_low:
             reasons.append(f"ungrounded name '{name}'")
 

@@ -279,42 +279,100 @@ def is_small_local_model(provider: str, model_name: str) -> bool:
     return False
 
 
+def _configured_providers(settings: Any) -> list[str]:
+    """Return providers that have credentials or an explicitly enabled local runtime."""
+    configured: list[str] = []
+    for provider in ("gemini", "groq", "ollama"):
+        if provider == "ollama":
+            if bool(getattr(settings, "llm_ollama_enabled", False)):
+                configured.append(provider)
+            continue
+        if settings.get_api_key(provider):  # type: ignore[arg-type]
+            configured.append(provider)
+    return configured
+
+
 async def check_llm_health() -> tuple[bool, bool, dict[str, dict[str, Any]], str]:
-    """Run one tiny structured call per role (fast, reasoning) to verify live LLM readiness."""
+    """Probe every configured provider with one tiny call and record diagnostics.
+
+    The returned mapping keeps the historical ``fast`` / ``reasoning`` role
+    entries used by the readiness endpoint, and adds a ``providers`` entry with
+    one record per configured provider.  A report can therefore distinguish
+    "primary provider failed and a fallback answered" from "only the small
+    local Ollama model answered".
+    """
+    from core.llm.config import load_llm_settings
     from core.llm.factory import get_llm
     from core.llm.structured import invoke_structured_with_fallback
 
     class _Ping(BaseModel):
         ok: bool
 
-    roles: dict[str, dict[str, Any]] = {}
+    settings = load_llm_settings()
+    configured = _configured_providers(settings)
+    provider_checks: dict[str, dict[str, Any]] = {}
     any_ok = False
     only_small_local = True
 
-    for role in ("fast", "reasoning"):
+    for provider in configured:
         try:
-            llm = get_llm(task=role, use_cache=False)  # type: ignore[arg-type]
+            llm = get_llm(task="fast", provider=provider, use_cache=False)  # type: ignore[arg-type]
             ping = await invoke_structured_with_fallback(
                 llm, _Ping, 'Respond ONLY with valid JSON: {"ok": true}'
             )
             _ = ping.ok
-            provider = llm.provider_chain[0][0] if llm.provider_chain else "unknown"
             model_name = llm.provider_chain[0][1] if llm.provider_chain else "unknown"
             small = is_small_local_model(provider, model_name)
             if not small:
                 only_small_local = False
             any_ok = True
-            roles[role] = {
-                "ready": True,
+            provider_checks[provider] = {
+                "configured": True,
+                "success": True,
                 "provider": provider,
                 "model": model_name,
                 "degraded_local": small,
+                "error": "",
             }
         except Exception as exc:
+            provider_checks[provider] = {
+                "configured": True,
+                "success": False,
+                "provider": provider,
+                "model": "",
+                "degraded_local": False,
+                "error": f"{type(exc).__name__}: {str(exc)[:220]}",
+            }
+
+    for provider in ("gemini", "groq", "ollama"):
+        if provider not in provider_checks:
+            provider_checks[provider] = {
+                "configured": False,
+                "success": False,
+                "provider": provider,
+                "model": "",
+                "degraded_local": False,
+                "error": "Provider not configured.",
+            }
+
+    roles: dict[str, dict[str, Any]] = {"providers": provider_checks}
+    healthy = [p for p, info in provider_checks.items() if info.get("success")]
+    for role in ("fast", "reasoning"):
+        chain = list(settings.get_provider_chain(task=role))  # type: ignore[arg-type]
+        chosen = next((p for p in chain if p in healthy), None)
+        if chosen is None:
             roles[role] = {
                 "ready": False,
-                "error": f"{type(exc).__name__}: {str(exc)[:180]}",
+                "error": "No configured provider in this role's chain answered the readiness check.",
             }
+            continue
+        info = provider_checks[chosen]
+        roles[role] = {
+            "ready": True,
+            "provider": chosen,
+            "model": settings.get_model_name(chosen, role),  # type: ignore[arg-type]
+            "degraded_local": bool(info.get("degraded_local")),
+        }
 
     if not any_ok:
         return False, False, roles, "No LLM provider answered the readiness check."

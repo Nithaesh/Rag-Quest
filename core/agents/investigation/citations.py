@@ -165,6 +165,22 @@ def normalize_citations(
         return ""
 
     rewritten = _BRACKET_RE.sub(_replace, text)
+    # Strip/replace parenthetical notes referencing internal tool/evidence IDs, e.g. "(as shown in query_sql-1-abc)"
+    _INTERNAL_ID_RE = re.compile(
+        r"\b(?:query_sql|resolve_entity|search_comms|search_documents|search_logs|run_validated_sql|get_schema_cards|build_timeline)-\d+-[a-f0-9]+\b|\b[a-f0-9]{24}\b",
+        re.I,
+    )
+
+    def _replace_paren(match: re.Match[str]) -> str:
+        inner = match.group(0)
+        ids = _INTERNAL_ID_RE.findall(inner)
+        if not ids:
+            return inner
+        cits = [id_to_cit[i] for i in ids if i in id_to_cit]
+        return " ".join(dict.fromkeys(cits)) if cits else ""
+
+    rewritten = re.sub(r"\([^()\r\n]{0,120}\)", _replace_paren, rewritten)
+    rewritten = _INTERNAL_ID_RE.sub(lambda m: id_to_cit.get(m.group(0), ""), rewritten)
     # Strip any leftover lone '[' or ']' not part of a valid citation
     rewritten = re.sub(r"(?<!\[)\](?!\])", lambda m: m.group(0), rewritten)
     # Remove unmatched brackets around non-citation fragments
@@ -183,7 +199,7 @@ def normalize_citations(
 
 
 def _split_combined_citation_token(raw_tok: str) -> list[str]:
-    """Split ``[SQL: employees:EMP-040, payouts:PAY-8801]`` into separate bracket citations."""
+    """Split a combined SQL bracket citation into separate bracket citations."""
     tok = str(raw_tok or "").strip()
     if not (tok.startswith("[") and tok.endswith("]") and "," in tok):
         return [tok] if tok else []
@@ -240,7 +256,9 @@ def normalize_citation_list(
 
 
 def _norm_ws_pipes(text: str) -> str:
-    return re.sub(r"[\s|]+", " ", (text or "")).strip().lower()
+    cleaned = (text or "").replace("\u00a0", " ")
+    cleaned = re.sub(r"[\s|]+", " ", cleaned).strip().rstrip(".,;:")
+    return cleaned.lower()
 
 
 def select_policy_rule_and_violation(
@@ -253,11 +271,14 @@ def select_policy_rule_and_violation(
         return None
 
     record_kv: dict[str, str] = {}
+    field_tokens: set[str] = set()
     record_tokens: set[str] = set()
     primary_sql: Mapping[str, Any] | None = None
     for rec in sql_records:
+        content = str(rec.get("content") or "").strip()
+        if not content or content.startswith("Grounded record from"):
+            continue
         cit = str(rec.get("citation") or "")
-        content = str(rec.get("content") or "")
         if ": creators:" in cit or primary_sql is None:
             primary_sql = rec
         for part in content.split(", "):
@@ -267,8 +288,14 @@ def select_policy_rule_and_violation(
                 v_clean = v.strip()
                 record_kv[k_clean] = v_clean
                 record_tokens.add(k_clean)
+                for sub in k_clean.split("_"):
+                    if len(sub) >= 3 and sub not in {"pct", "inr", "date", "time", "name"}:
+                        field_tokens.add(sub)
                 if len(v_clean) >= 3:
                     record_tokens.add(v_clean.lower())
+
+    if primary_sql is None:
+        return None
 
     q_tokens = {t for t in re.findall(r"[a-z_]{3,}", question.lower())}
     req_words = ("mandatory", "must", "under no circumstances", "minimum", "never", "prohibited", "required", ">=")
@@ -281,7 +308,7 @@ def select_policy_rule_and_violation(
         raw_content = str(dev.get("content") or "")
         if not dcit or not raw_content:
             continue
-        clean_content = re.sub(r"\s+", " ", raw_content.replace("|", " ")).strip()
+        clean_content = re.sub(r"\s+", " ", raw_content.replace("\u00a0", " ").replace("|", " ")).strip()
         sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", clean_content) if len(s.strip()) >= 20]
         if not sents:
             sents = [clean_content]
@@ -291,11 +318,17 @@ def select_policy_rule_and_violation(
             if _norm_ws_pipes(sent) not in norm_doc:
                 continue
             s_low = sent.lower()
+            # Must mention at least one field/column token or record value (reject purely generic sentences)
+            has_field_overlap = any(ft in s_low for ft in field_tokens) or any(
+                rt in s_low for rt in record_tokens
+            )
+            if not has_field_overlap:
+                continue
             score = 0
-            score += 3 * sum(1 for tok in record_tokens if tok in s_low)
+            score += 3 * sum(1 for tok in (record_tokens | field_tokens) if tok in s_low)
             score += 2 * sum(1 for tok in q_tokens if tok in s_low)
             score += 4 * sum(1 for rw in req_words if rw in s_low)
-            score -= 5 * sum(1 for dw in desc_penalty_words if dw in s_low)
+            score -= 6 * sum(1 for dw in desc_penalty_words if dw in s_low)
             if score > 0:
                 candidates.append((score, sent, dcit, deid))
 
@@ -304,44 +337,75 @@ def select_policy_rule_and_violation(
 
     candidates.sort(key=lambda t: t[0], reverse=True)
     _, best_sent, best_dcit, best_deid = candidates[0]
-    sql_cit = str((primary_sql or {}).get("citation") or "").strip()
-    sql_eid = str((primary_sql or {}).get("evidence_id") or "").strip()
-    sql_content = str((primary_sql or {}).get("content") or "").strip()
+    extra_doc_cits: list[str] = []
+    extra_doc_eids: list[str] = []
+    for _, _, dcit, deid in candidates[1:]:
+        if dcit != best_dcit and dcit not in extra_doc_cits:
+            extra_doc_cits.append(dcit)
+            if deid:
+                extra_doc_eids.append(deid)
+        if len(extra_doc_cits) >= 3:
+            break
 
-    # Deterministic rule-vs-record violation check (generic regexes, no hardcoded field names)
-    violation_text: str | None = None
-    s_low = best_sent.lower()
-    # 1. Explicit status requirement, e.g. "VERIFIED KYC" / "kyc_status = 'VERIFIED'" / "while kyc_status remains PENDING"
-    for status_word in ("verified", "approved", "active", "completed"):
-        if status_word in s_low:
-            for k, v in record_kv.items():
-                if "status" in k and v.upper() != status_word.upper():
-                    violation_text = (
-                        f"Rule not met at the time of the action: rule requires {status_word.upper()} "
-                        f"({k}), but record shows {k}={v}."
-                    )
-                    break
-            if violation_text:
-                break
-    if not violation_text:
-        m_prohibit = re.search(r"(?:while|if)\s+[a-z_]+\s+(?:remains|is)\s+([A-Z_]{3,})", best_sent)
+    sql_cit = str(primary_sql.get("citation") or "").strip()
+    sql_eid = str(primary_sql.get("evidence_id") or "").strip()
+    sql_content = str(primary_sql.get("content") or "").strip()
+
+    # Deterministic rule-vs-record comparator: categorical status + numeric thresholds
+    violations: list[str] = []
+    checks_run = 0
+    for _, sent, dcit, _ in candidates[:5]:
+        s_low = sent.lower()
+        for status_word in ("verified", "approved", "active", "completed"):
+            if status_word in s_low:
+                for k, v in record_kv.items():
+                    if "status" in k:
+                        checks_run += 1
+                        if v.upper() != status_word.upper():
+                            msg = f"{k}={v} violates rule '{sent[:160]}' ({dcit})"
+                            if msg not in violations:
+                                violations.append(msg)
+                        break
+        m_prohibit = re.search(r"(?:while|if)\s+[a-z_]+\s+(?:remains|is)\s+([A-Z_]{3,})", sent)
         if m_prohibit:
             bad_val = m_prohibit.group(1).upper()
             for k, v in record_kv.items():
-                if "status" in k and v.upper() == bad_val:
-                    violation_text = (
-                        f"Rule not met at the time of the action: rule prohibits action while {k} is {bad_val}."
-                    )
+                if "status" in k:
+                    checks_run += 1
+                    if v.upper() == bad_val:
+                        msg = f"{k}={v} violates rule '{sent[:160]}' ({dcit})"
+                        if msg not in violations:
+                            violations.append(msg)
                     break
+        m_thresh = re.search(r"(?:minimum|>=|at least)\s+([\d,]+)\s+([a-z_]+)", s_low)
+        if m_thresh:
+            thresh_val = int(m_thresh.group(1).replace(",", ""))
+            metric_tok = m_thresh.group(2)
+            for k, v in record_kv.items():
+                if metric_tok in k or any(sub in k for sub in metric_tok.split("_") if len(sub) >= 4):
+                    try:
+                        rec_num = float(v.replace(",", ""))
+                        checks_run += 1
+                        if rec_num < thresh_val:
+                            msg = f"{k}={v} < {thresh_val:,} violates rule '{sent[:160]}' ({dcit})"
+                            if msg not in violations:
+                                violations.append(msg)
+                    except ValueError:
+                        pass
+
+    violation_text = "; ".join(violations[:2]) if violations else None
 
     return {
         "rule_sentence": best_sent,
         "doc_citation": best_dcit,
         "doc_evidence_id": best_deid,
+        "extra_doc_citations": extra_doc_cits,
+        "extra_doc_evidence_ids": extra_doc_eids,
         "sql_citation": sql_cit,
         "sql_evidence_id": sql_eid,
-        "record_summary": sql_content[:220],
+        "record_summary": sql_content[:260],
         "violation_text": violation_text,
+        "checks_run": checks_run,
     }
 
 
@@ -360,6 +424,13 @@ def detect_rule_vs_comms_contradictions(
     if not is_strict_rule:
         return []
 
+    # Use the rule's own categorical/status tokens rather than a keyword list
+    # tied to one question or dataset.
+    rule_tokens = {
+        token.lower()
+        for token in re.findall(r"\b[A-Z][A-Z0-9_]{2,}\b", rule_sentence)
+    }
+    action_words = ("approved", "paid", "released", "executed", "disbursed", "processed")
     contradictions: list[str] = []
     for ev in comms_items:
         cit = str(ev.get("citation") or "").strip()
@@ -367,11 +438,9 @@ def detect_rule_vs_comms_contradictions(
         if not cit or not txt:
             continue
         t_low = txt.lower()
-        if any(w in t_low for w in ("approved", "paid", "rush batch", "exception", "override")) and any(
-            w in t_low for w in ("pending", "blurry", "unverified", "despite")
-        ):
+        if any(w in t_low for w in action_words) and any(tok in t_low for tok in rule_tokens):
             contradictions.append(
                 f"Rule contradiction: {doc_cit} states \"{rule_sentence[:140]}\", "
-                f"whereas {cit} reports action taken while status remained pending."
+                f"whereas {cit} reports an action that conflicts with the rule."
             )
     return list(dict.fromkeys(contradictions))

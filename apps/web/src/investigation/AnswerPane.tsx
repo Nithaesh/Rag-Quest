@@ -69,6 +69,11 @@ export function AnswerPane({
   onSelectCitation,
   onHoverSource,
 }: AnswerPaneProps) {
+  const answerItems =
+    (report.direct_answer?.headline?.length
+      ? report.direct_answer.headline
+      : report.direct_answer?.items) ?? [];
+
   return (
     <article className="flex-1 min-w-0 max-w-[72ch]">
       <h1
@@ -80,6 +85,33 @@ export function AnswerPane({
       >
         {question}
       </h1>
+
+      {answerItems.length > 0 && (
+        <section aria-labelledby="direct-answer-heading" className="mb-8">
+          <h2
+            id="direct-answer-heading"
+            className="text-base font-medium m-0 mb-3"
+            style={{ color: "var(--ink)" }}
+          >
+            Answer
+          </h2>
+          <ul className="pl-5 m-0 space-y-2">
+            {answerItems.map((item, idx) => (
+              <li key={`${item.label}-${idx}`} style={{ color: "var(--ink)" }}>
+                <strong>{item.label}:</strong>{" "}
+                {renderTextWithChips(item.value, onSelectCitation, onHoverSource)}
+                {item.citations
+                  .filter((cit) => !item.value.includes(cit))
+                  .map((cit) => (
+                    <span key={cit} className="ml-1">
+                      {renderTextWithChips(cit, onSelectCitation, onHoverSource)}
+                    </span>
+                  ))}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className="prose-body" style={{ color: "var(--ink)" }}>
         <Markdown
@@ -102,22 +134,26 @@ export function AnswerPane({
 
       <HypothesisList hypotheses={report.hypotheses} />
 
-      {report.gaps.length > 0 && (
-        <section aria-labelledby="gaps-heading" className="mt-10">
-          <h2
-            id="gaps-heading"
-            className="text-base font-medium m-0 mb-2"
-            style={{ color: "var(--ink)" }}
-          >
-            What we couldn&apos;t confirm
-          </h2>
-          {report.gaps.map((gap, idx) => (
+      <section aria-labelledby="gaps-heading" className="mt-10">
+        <h2
+          id="gaps-heading"
+          className="text-base font-medium m-0 mb-2"
+          style={{ color: "var(--ink)" }}
+        >
+          What we couldn&apos;t confirm
+        </h2>
+        {report.gaps.length > 0 ? (
+          report.gaps.map((gap, idx) => (
             <p key={idx} className="mt-0 mb-2" style={{ color: "var(--muted)" }}>
               {gap}
             </p>
-          ))}
-        </section>
-      )}
+          ))
+        ) : (
+          <p className="mt-0 mb-2" style={{ color: "var(--muted)" }}>
+            Nothing outstanding.
+          </p>
+        )}
+      </section>
 
       {report.contradictions.length > 0 && (
         <section aria-labelledby="contradictions-heading" className="mt-8">
@@ -126,7 +162,7 @@ export function AnswerPane({
             className="text-base font-medium m-0 mb-2"
             style={{ color: "var(--ink)" }}
           >
-            Contradictions
+            Policy / control violations
           </h2>
           {report.contradictions.map((item, idx) => (
             <p key={idx} className="mt-0 mb-2" style={{ color: "var(--ink)" }}>
