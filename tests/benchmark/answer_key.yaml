@@ -1,0 +1,217 @@
+questions:
+  - id: Q1
+    question: "Which creator received a major Q3 payout despite failing mandatory onboarding requirements? How much was paid, and who approved it?"
+    expected_facts:
+      - ["AetherStream"]
+      - ["CR-208"]
+      - ["PENDING"]
+      - ["48,200", "48200"]
+      - ["10,000", "10000"]
+      - ["PAY-8801"]
+      - ["2026-10-05"]
+      - ["6,00,000", "600000"]
+      - ["1,80,000", "180000"]
+      - ["30%", "30.0%"]
+      - ["4,20,000", "420000"]
+      - ["Priya Sharma"]
+      - ["EMP-040"]
+      - ["Arjun Sen"]
+      - ["EMP-031"]
+      - ["Diwali"]
+      - ["violates", "violation", "prohibited"]
+    expected_citations:
+      - pattern: "MWI_Creator_Monetization_Policy_v4\\.pdf#p[123]"
+        claim_any: ["PENDING", "kyc_status", "10,000", "VERIFIED"]
+      - pattern: "Q3_2026_Financial_Summary\\.pdf#p2"
+        claim_any: ["CR-208", "PAY-8801", "AetherStream", "4,20,000"]
+      - pattern: "SQL:\\s*creators:CR-208"
+        claim_any: ["CR-208", "AetherStream"]
+      - pattern: "SQL:\\s*payouts:PAY-8801"
+        claim_any: ["PAY-8801", "420000", "600000"]
+      - pattern: "EMAIL:\\s*EM-0013"
+        claim_any: ["CR-208", "AetherStream", "Diwali"]
+      - pattern: "EMAIL:\\s*EM-0014"
+        claim_any: ["CR-208", "PAY-8801", "EMP-040", "approved"]
+      - pattern: "SLACK:\\s*SL-0158"
+        claim_any: ["CR-208", "AetherStream"]
+      - pattern: "SLACK:\\s*SL-0159"
+        claim_any: ["CR-208", "AetherStream"]
+      - pattern: "SLACK:\\s*SL-0196"
+        claim_any: ["CR-208", "PAY-8801"]
+      - pattern: "SLACK:\\s*SL-0197"
+        claim_any: ["CR-208", "PAY-8801"]
+      - pattern: "SLACK:\\s*SL-0198"
+        claim_any: ["CR-208", "PAY-8801"]
+
+  - id: Q2
+    question: "Which cloud storage bucket was exposed to public-read access, what sensitive artifacts were downloaded anonymously, and which configuration standard was violated?"
+    expected_facts:
+      - ["mwi-staging-webrtc-sdk-01"]
+      - ["public-read"]
+      - ["2026-11-10T14:22:18Z", "2026-11-10 14:22"]
+      - ["webrtc_sdk_v3_internal.tar.gz"]
+      - ["48,219,040", "48219040"]
+      - ["payout_ledger_q3_2026.csv"]
+      - ["14,281,920", "14281920"]
+      - ["4.2"]
+      - ["45"]
+      - ["198.51.100.77"]
+      - ["1,423,240,160", "1423240160"]
+      - ["EMP-015"]
+    expected_citations:
+      - pattern: "LOG:\\s*cloud_acl_audit\\.json:7108"
+        claim_any: ["mwi-staging-webrtc-sdk-01", "public-read"]
+      - pattern: "LOG:\\s*cloud_acl_audit\\.json:721"
+        claim_any: ["198.51.100.77", "mwi-staging-webrtc-sdk-01"]
+      - pattern: "LOG:\\s*cloud_acl_audit\\.json:7275"
+        claim_any: ["private", "EMP-015"]
+      - pattern: "Cloud_Configuration_Standard\\.pdf#p2"
+        claim_any: ["4.2", "public-read", "BlockPublicAcls", "private"]
+      - pattern: "SLACK:\\s*SL-0318"
+        claim_any: ["mwi-staging-webrtc-sdk-01", "public-read"]
+      - pattern: "SLACK:\\s*SL-0346"
+        claim_any: ["mwi-staging-webrtc-sdk-01"]
+      - pattern: "EMAIL:\\s*EM-0041"
+        claim_any: ["mwi-staging-webrtc-sdk-01"]
+      - pattern: "EMAIL:\\s*EM-0048"
+        claim_any: ["mwi-staging-webrtc-sdk-01"]
+
+  - id: Q3
+    question: "For incident INC-2026-019, did MWI meet its notification SLA? What was the elapsed time, what caused the delay, and how many creators were notified?"
+    expected_facts:
+      - ["INC-2026-019"]
+      - ["SEV-1", "SEV1"]
+      - ["14:10:00", "14:10"]
+      - ["19:45:00", "19:45"]
+      - ["5h35m", "5h 35m", "335"]
+      - ["2h", "2 hours", "2-hour"]
+      - ["3h35m", "3h 35m", "exceeded by 3h"]
+      - ["Legal"]
+      - ["1,420", "1420"]
+    expected_citations:
+      - pattern: "SQL:\\s*incidents:INC-2026-019"
+        claim_any: ["INC-2026-019", "SEV"]
+      - pattern: "Data_Breach_Response_Playbook\\.pdf#p[12]"
+        claim_any: ["2", "hour", "SEV-1", "notification"]
+      - pattern: "EMAIL:\\s*EM-0050"
+        claim_any: ["Legal", "INC-2026-019"]
+      - pattern: "EMAIL:\\s*EM-0051"
+        claim_any: ["1,420", "1420", "INC-2026-019"]
+
+  - id: Q4
+    question: "Who made the staging WebRTC bucket public, who warned about it, and who decided to leave it open?"
+    expected_facts:
+      - ["Ananya Rao"]
+      - ["EMP-087"]
+      - ["14:22"]
+      - ["Rohan Verma"]
+      - ["EMP-104"]
+      - ["Vikram Mehta"]
+      - ["EMP-022"]
+    expected_citations:
+      - pattern: "LOG:\\s*cloud_acl_audit\\.json:7108"
+        claim_any: ["mwi-staging-webrtc-sdk-01", "public-read"]
+      - pattern: "SLACK:\\s*SL-0315"
+        claim_any: ["mwi-staging-webrtc-sdk-01", "bucket", "public"]
+      - pattern: "SLACK:\\s*SL-0318"
+        claim_any: ["mwi-staging-webrtc-sdk-01"]
+      - pattern: "SLACK:\\s*SL-0319"
+        claim_any: ["mwi-staging-webrtc-sdk-01", "leave"]
+      - pattern: "SLACK:\\s*SL-0320"
+        claim_any: ["mwi-staging-webrtc-sdk-01"]
+      - pattern: "EMAIL:\\s*EM-0041"
+        claim_any: ["mwi-staging-webrtc-sdk-01"]
+      - pattern: "EMAIL:\\s*EM-0042"
+        claim_any: ["mwi-staging-webrtc-sdk-01"]
+      - pattern: "EMAIL:\\s*EM-0043"
+        claim_any: ["mwi-staging-webrtc-sdk-01"]
+
+  - id: Q5
+    question: "Explain the AG-09 fraud ring: who overrode controls, what suspicious activity occurred, what payouts were made, and what happened to the employee?"
+    expected_facts:
+      - ["OVR-104"]
+      - ["Karan Malhotra"]
+      - ["EMP-119"]
+      - ["CR-601"]
+      - ["1,50,000", "150000"]
+      - ["180"]
+      - ["SUPER_CROWN"]
+      - ["14,85,000", "1485000"]
+      - ["185.220.101.0/24", "185.220.101"]
+      - ["PAY-9101"]
+      - ["PAY-9102"]
+      - ["PAY-9103"]
+      - ["13,36,500", "1336500"]
+      - ["EMP-040"]
+      - ["revoked"]
+    expected_citations:
+      - pattern: "EMAIL:\\s*EM-0061"
+        claim_any: ["CR-601", "EMP-119", "1,50,000", "150000"]
+      - pattern: "EMAIL:\\s*EM-0070"
+        claim_any: ["HDFC", "CR-601", "185.220.101"]
+      - pattern: "EMAIL:\\s*EM-0072"
+        claim_any: ["velocity", "EMP-119", "CR-601"]
+
+  - id: Q6
+    question: "Why was creator VortexPlays (CR-512) suspended, what were the DMCA strikes, and what is the current channel status?"
+    expected_facts:
+      - ["CR-512"]
+      - ["VortexPlays"]
+      - ["7-day", "7 day", "7 days"]
+      - ["2026-10-22"]
+      - ["STR-014"]
+      - ["STR-018"]
+      - ["STR-022"]
+      - ["Apex Audio Group"]
+      - ["90"]
+      - ["is_live=0", "is_live: 0", "not live", "offline"]
+      - ["strike_count=3", "strike_count: 3", "3 strikes"]
+    expected_citations:
+      - pattern: "Copyright_and_DMCA_Compliance_SOP\\.pdf#p2"
+        claim_any: ["90", "strike", "7"]
+      - pattern: "SQL:\\s*channel_status:CR-512"
+        claim_any: ["CR-512", "is_live=0", "strike_count=3"]
+
+  - id: Q7
+    question: "Was creator PixelQueen (CR-715) covertly throttled, by whom, and what audit log evidence exists of suppression or tampering?"
+    expected_facts:
+      - ["CR-715"]
+      - ["PixelQueen"]
+      - ["discovery_throttle_flag=1", "discovery_throttle_flag: 1", "throttle"]
+      - ["Devika Nair"]
+      - ["EMP-054"]
+      - ["2026-11-18T18:05:00Z", "2026-11-18 18:05"]
+      - ["suppressed"]
+      - ["DELETE FROM moderation_history"]
+      - ["2026-11-20T11:42:09Z", "2026-11-20 11:42"]
+      - ["14"]
+    expected_citations:
+      - pattern: "LOG:\\s*moderation_audit\\.log:477[23]"
+        claim_any: ["CR-715", "suppress", "EMP-054"]
+      - pattern: "LOG:\\s*moderation_audit\\.log:482[45]"
+        claim_any: ["DELETE", "moderation_history", "denied"]
+
+  - id: Q8
+    question: "How many failed CHARGEBACK_REVERSAL events occurred with error PG_ERR_4092, what is their total INR value, and where are they logged?"
+    expected_facts:
+      - ["PG_ERR_4092"]
+      - ["CHARGEBACK_REVERSAL"]
+      - ["7"]
+      - ["5,01,500", "501500"]
+    expected_citations:
+      - pattern: "LOG:\\s*payment_gateway\\.csv:(?:635|1229|1929|2536|3217|3816|4464)"
+        claim_any: ["PG_ERR_4092", "CHARGEBACK_REVERSAL"]
+      - pattern: "EMAIL:\\s*EM-0032"
+        claim_any: ["PG_ERR_4092", "5,01,500", "501500"]
+
+  - id: Q9
+    question: "What were the Q3 2026 (Jul 1 - Sep 30) PAID creator payout totals: count, gross, platform fee, net payout, and blended fee percentage?"
+    expected_facts:
+      - ["139"]
+      - ["1,26,26,000", "12626000"]
+      - ["43,06,100", "4306100"]
+      - ["83,19,900", "8319900"]
+      - ["34.10%", "34.1%"]
+    expected_citations:
+      - pattern: "Q3_2026_Financial_Summary\\.pdf#p[12]"
+        claim_any: ["139", "1,26,26,000", "83,19,900", "34.1"]

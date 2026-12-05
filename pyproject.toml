@@ -49,3 +49,6 @@ ignore = ["E501", "UP012", "UP017", "UP035", "SIM102", "SIM105", "SIM108", "SIM1
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "benchmark: end-to-end real-mode benchmark suite",
+]

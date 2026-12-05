@@ -1,0 +1,100 @@
+{
+  "p50_latency_s": 97.05,
+  "p95_latency_s": 97.05,
+  "avg_accuracy": 0.8048,
+  "slowest_nodes_s": [
+    [
+      "pivot_on_entities",
+      39.32
+    ],
+    [
+      "answer_question",
+      38.13
+    ],
+    [
+      "explore_data",
+      13.71
+    ],
+    [
+      "initialize_investigation",
+      3.53
+    ],
+    [
+      "execute_investigation_tools",
+      2.05
+    ],
+    [
+      "understand_question",
+      0.13
+    ],
+    [
+      "generate_hypotheses",
+      0.08
+    ],
+    [
+      "ground_investigation_findings",
+      0.05
+    ],
+    [
+      "plan_investigation",
+      0.03
+    ],
+    [
+      "analyze_evidence",
+      0.01
+    ]
+  ],
+  "results": [
+    {
+      "id": "Q1",
+      "question": "Which creator received a major Q3 payout despite failing mandatory onboarding requirements? How much was paid, and who approved it?",
+      "total_latency_s": 97.051,
+      "per_node_latency_s": {
+        "initialize_investigation": 3.526,
+        "understand_question": 0.127,
+        "explore_data": 13.712,
+        "generate_hypotheses": 0.078,
+        "plan_investigation": 0.03,
+        "execute_investigation_tools": 2.047,
+        "pivot_on_entities": 39.323,
+        "refine_hypotheses": 0.0,
+        "analyze_evidence": 0.006,
+        "evaluate_hypotheses": 0.005,
+        "identify_evidence_gaps": 0.002,
+        "decide_next_step": 0.004,
+        "answer_question": 38.133,
+        "ground_investigation_findings": 0.053,
+        "synthesize_investigation_result": 0.004
+      },
+      "llm_calls": 26,
+      "tokens_in": 32031,
+      "tokens_out": 4642,
+      "providers": [
+        "gemini",
+        "groq"
+      ],
+      "models": [
+        "gemini-3.5-flash-lite",
+        "openai/gpt-oss-20b"
+      ],
+      "retries": 1,
+      "status": "completed",
+      "fact_accuracy": 0.8824,
+      "citation_accuracy": 0.7273,
+      "accuracy_score": 0.8048,
+      "matched_facts": 15,
+      "total_facts": 17,
+      "matched_citations": 8,
+      "total_citations": 11,
+      "missing_facts": [
+        "48,200",
+        "Diwali"
+      ],
+      "missing_citations": [
+        "Q3_2026_Financial_Summary\\.pdf#p2",
+        "SLACK:\\s*SL-0159",
+        "SLACK:\\s*SL-0198"
+      ]
+    }
+  ]
+}
