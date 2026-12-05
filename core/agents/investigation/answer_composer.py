@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -1654,14 +1655,68 @@ def compose_answer(
             used_citations.add(sup.citations[0])
         supporting.append(sup)
 
-    # Requester and reason.
-    req_item, req_supports = _requester_and_reason(
-        evidence,
-        primary_entities=event_prim,
-        approver_id=approver_id,
-        approver_name=approver_name,
-        terms=terms,
-        record_tokens=record_tokens,
+    # Derived time-limit / SLA calculation when a row has two timestamps and a DOC states "within N hours".
+    def _fmt_dur(minutes: int) -> str:
+        h, m = divmod(max(0, minutes), 60)
+        if h and m:
+            return f"{h}h{m}m"
+        return f"{h}h" if h else f"{m}m"
+
+    doc_limit_hours: int | None = None
+    doc_limit_ev: Mapping[str, Any] | None = None
+    for dev in evidence:
+        if source_type_of(dev) != "DOC":
+            continue
+        m_lim = re.search(r"\bwithin\s+(\d+)\s*hours?\b", str(dev.get("content") or ""), re.I)
+        if m_lim:
+            doc_limit_hours = int(m_lim.group(1))
+            doc_limit_ev = dev
+            break
+    if doc_limit_hours is not None and doc_limit_ev is not None:
+        for ev in rows:
+            row = parse_row(str(ev.get("content") or ""))
+            ts_pairs: list[tuple[str, datetime]] = []
+            for k, v in row.items():
+                if re.match(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}", str(v)):
+                    try:
+                        dt = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+                        ts_pairs.append((k, dt))
+                    except ValueError:
+                        pass
+            if len(ts_pairs) >= 2:
+                ts_pairs.sort(key=lambda p: p[1])
+                elapsed_min = int((ts_pairs[-1][1] - ts_pairs[0][1]).total_seconds() // 60)
+                limit_min = doc_limit_hours * 60
+                if elapsed_min > limit_min:
+                    excess_min = elapsed_min - limit_min
+                    val = f"elapsed {_fmt_dur(elapsed_min)}, limit {doc_limit_hours}h, exceeded by {_fmt_dur(excess_min)}"
+                else:
+                    val = f"elapsed {_fmt_dur(elapsed_min)}, limit {doc_limit_hours}h (within limit)"
+                headline.append(
+                    DirectAnswerItem(
+                        label="SLA / time limit",
+                        value=val,
+                        citations=[citation_of(ev), citation_of(doc_limit_ev)],
+                        evidence_ids=[evidence_id_of(ev), evidence_id_of(doc_limit_ev)],
+                    )
+                )
+                break
+
+    # Requester and reason (only when relevant to the question).
+    asks_requester = bool(
+        re.search(r"\b(?:who|request|requested|approv|why|reason|exception|how)\b", question or "", re.I)
+    )
+    req_item, req_supports = (
+        _requester_and_reason(
+            evidence,
+            primary_entities=event_prim,
+            approver_id=approver_id,
+            approver_name=approver_name,
+            terms=terms,
+            record_tokens=record_tokens,
+        )
+        if asks_requester
+        else (None, [])
     )
     if req_item:
         headline.append(req_item)

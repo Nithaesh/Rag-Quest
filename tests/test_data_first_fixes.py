@@ -1027,3 +1027,52 @@ def test_final_round_no_internal_ids_and_processing_notes_moved_to_diagnostics()
     assert "[DOC: Policy.pdf#p1]" in mapped["summary"]
     assert mapped["gaps"] == ["No log evidence found for this payout."]
     assert len(mapped["diagnostics"].get("notes") or []) >= 2
+
+
+def test_phase3_full_scan_log_aggregation_and_sla_elapsed_excess(tmp_path: Path) -> None:
+    from core.agents.investigation.answer_composer import compose_answer
+    from core.structured.tools import search_logs
+
+    log_file = tmp_path / "audit.json"
+    rows = [
+        {
+            "timestamp_utc": f"2026-11-10T09:{i:02d}:00Z",
+            "action": "GET_OBJECT",
+            "actor_ip": "198.51.100.77",
+            "resource": "s3://bucket-test/file.bin",
+            "bytes_sent": 1000,
+        }
+        for i in range(25)
+    ]
+    import json
+
+    log_file.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    resp = search_logs(tmp_path, query_text="198.51.100.77", limit=5)
+    assert resp["success"] is True
+    assert resp["data"]["total_matched"] == 25
+    assert resp["data"]["aggregates"]["sum_bytes"] == 25000
+    assert len(resp["data"]["records"]) == 5
+
+    # Derived elapsed vs excess SLA calculation + template-leak suppression
+    da, _pc, _tl, _cov = compose_answer(
+        question="What is the notification SLA status for INC-900?",
+        evidence_by_id={
+            "sql-inc": {
+                "evidence_id": "sql-inc",
+                "source_type": "SQL",
+                "citation": "[SQL: incidents:INC-900]",
+                "content": "incident_id=INC-900, severity=SEV-1, detected_at=2026-11-12T14:10:00Z, notified_at=2026-11-12T19:45:00Z",
+            },
+            "doc-sla": {
+                "evidence_id": "doc-sla",
+                "source_type": "DOC",
+                "citation": "[DOC: Playbook.pdf#p1]",
+                "content": "SEV-1 incidents require customer notification within 2 hours of detection.",
+            },
+        },
+        primary_entities=["INC-900"],
+    )
+    sla_item = next(it for it in da.headline if it.label == "SLA / time limit")
+    assert "elapsed 5h35m, limit 2h, exceeded by 3h35m" in sla_item.value
+    assert not any(it.label == "Request and reason" for it in da.headline)
+    assert "per ;" not in f"{da}" and "()" not in f"{da}"

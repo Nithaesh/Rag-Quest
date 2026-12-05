@@ -329,7 +329,10 @@ def is_retryable_error(exc: BaseException) -> bool:
     failures (``LLMToolCallError``) are NOT retried on the same provider.
     """
     classified = classify_provider_error(exc)
-    if isinstance(classified, (LLMQuotaExhaustedError, LLMToolCallError)):
+    if isinstance(classified, (LLMQuotaExhaustedError, LLMToolCallError, LLMServiceUnavailableError)):
+        return False
+    msg = str(classified).lower()
+    if "timeout" in msg or "timed out" in msg:
         return False
     return isinstance(classified, (LLMTransientError, LLMRateLimitError))
 

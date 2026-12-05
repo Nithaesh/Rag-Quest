@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from threading import Lock
@@ -23,6 +24,7 @@ from core.retrieval.models import (
 
 _QDRANT_LOCK = Lock()
 _QDRANT_CLIENTS: dict[str, QdrantClient] = {}
+_QDRANT_LOCKED_UNTIL: dict[str, float] = {}
 _QUERY_VEC_CACHE: dict[str, list[float]] = {}
 
 
@@ -166,6 +168,11 @@ class DenseRetriever:
                 f"SQLite FTS5 store does not exist for hydration: {self.fts_sqlite_path}"
             )
 
+        resolved_path = str(self.qdrant_path.resolve())
+        if _QDRANT_LOCKED_UNTIL.get(resolved_path, 0.0) > time.monotonic():
+            raise DenseSearchError(
+                f"Qdrant storage '{self.qdrant_path}' temporarily locked by another process."
+            )
         try:
             cache_key = query.strip()
             query_vector = _QUERY_VEC_CACHE.get(cache_key)
@@ -178,7 +185,6 @@ class DenseRetriever:
             raise DenseSearchError(f"Failed to embed query: {exc}") from exc
 
         qdrant_filter = build_qdrant_filter(normalized)
-        resolved_path = str(self.qdrant_path.resolve())
         is_temp = resolved_path.lower().startswith(str(Path(tempfile.gettempdir()).resolve()).lower())
         client: QdrantClient | None = None
         try:
@@ -208,6 +214,8 @@ class DenseRetriever:
         except DenseSearchError:
             raise
         except Exception as exc:
+            if "already accessed by another instance" in str(exc).lower():
+                _QDRANT_LOCKED_UNTIL[resolved_path] = time.monotonic() + 30.0
             raise DenseSearchError(
                 f"Failed to query Qdrant collection '{self.collection_name}' at "
                 f"'{self.qdrant_path}': {exc}"

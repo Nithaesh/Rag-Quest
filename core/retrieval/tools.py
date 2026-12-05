@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -17,6 +18,7 @@ from core.retrieval.fusion import reciprocal_rank_fusion
 from core.retrieval.models import (
     COMMS_SOURCE_TYPES,
     DOC_SOURCE_TYPES,
+    DenseSearchError,
     RetrievalError,
     RetrievedChunk,
 )
@@ -236,7 +238,7 @@ class HybridRetriever:
         embedder: Embedder | None = None,
         reranker: Reranker | None = None,
         llm: Any | None = None,
-        enable_query_rewrite: bool = True,
+        enable_query_rewrite: bool = False,
     ) -> None:
         self.settings = settings or load_retrieval_settings()
         self.embedder = embedder
@@ -263,7 +265,12 @@ class HybridRetriever:
         if final_k < 1:
             raise RetrievalError("k must be >= 1.")
 
-        if self.enable_query_rewrite:
+        should_rewrite = (
+            self.enable_query_rewrite
+            and len(query.split()) >= 5
+            and not re.search(r"\b[A-Z]{2,6}-\d{2,}|s3://|\b(?:\d{1,3}\.){3}\d{1,3}\b", query)
+        )
+        if should_rewrite:
             variants = rewrite_query(query, llm=self.llm)
         else:
             variants = [query.strip()]
@@ -291,7 +298,11 @@ class HybridRetriever:
                     filters=filters,
                     allowed_source_types=allowed_source_types,
                 )
-                dense_hits = dense_fut.result()
+                try:
+                    dense_hits = dense_fut.result()
+                except DenseSearchError as exc:
+                    logger.warning("Dense search unavailable, using sparse BM25 fallback: %s", exc)
+                    dense_hits = []
                 sparse_hits = sparse_fut.result()
                 if dense_hits:
                     ranked_lists.append(dense_hits)

@@ -6,6 +6,7 @@ import threading
 import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Sequence
 
@@ -613,6 +614,11 @@ def search_logs(
 
     from core.structured.logs import is_log_source_file
 
+    _cache = getattr(search_logs, "_records_cache", None)
+    if _cache is None:
+        _cache = {}
+        search_logs._records_cache = _cache
+
     wanted_files = set(log_files) if log_files else None
     files = sorted(
         p
@@ -631,10 +637,21 @@ def search_logs(
     refs: list[str] = []
     total_matched = 0
     files_scanned = 0
+    sum_bytes = 0
+    sum_amount = Decimal("0")
+    min_ts: str | None = None
+    max_ts: str | None = None
 
     for fpath in files:
         files_scanned += 1
-        for rec in iter_log_records(fpath, dataset_root=dataset_root):
+        cache_key = (str(fpath.resolve()), fpath.stat().st_mtime_ns, str(dataset_root or ""))
+        file_records = _cache.get(cache_key)
+        if file_records is None:
+            if len(_cache) >= 64:
+                _cache.clear()
+            file_records = tuple(iter_log_records(fpath, dataset_root=dataset_root))
+            _cache[cache_key] = file_records
+        for rec in file_records:
             if start_iso and (rec.timestamp_utc is None or rec.timestamp_utc < start_iso):
                 continue
             if end_iso and (rec.timestamp_utc is None or rec.timestamp_utc > end_iso):
@@ -666,12 +683,43 @@ def search_logs(
                 matched_records.append(rec.to_dict())
                 refs.append(rec.physical_line_locator)
             total_matched += 1
+            if rec.timestamp_utc:
+                if min_ts is None or rec.timestamp_utc < min_ts:
+                    min_ts = rec.timestamp_utc
+                if max_ts is None or rec.timestamp_utc > max_ts:
+                    max_ts = rec.timestamp_utc
+            for bkey in ("bytes_sent", "bytes", "size_bytes", "object_size_bytes"):
+                bval = fields.get(bkey)
+                if bval not in (None, ""):
+                    try:
+                        sum_bytes += int(str(bval).replace(",", "").strip())
+                        break
+                    except ValueError:
+                        pass
+            for akey in ("amount_inr", "amount", "gross_inr", "net_inr"):
+                aval = fields.get(akey)
+                if aval not in (None, ""):
+                    try:
+                        sum_amount += Decimal(str(aval).replace(",", "").strip())
+                        break
+                    except InvalidOperation:
+                        pass
 
     truncated = total_matched > (bounded_offset + len(matched_records))
     return ToolResponse(
         success=True,
         tool_name="search_logs",
-        data={"records": matched_records, "total_matched": total_matched},
+        data={
+            "records": matched_records,
+            "total_matched": total_matched,
+            "aggregates": {
+                "total_matched": total_matched,
+                "sum_bytes": sum_bytes,
+                "sum_amount_inr": str(sum_amount),
+                "min_timestamp_utc": min_ts,
+                "max_timestamp_utc": max_ts,
+            },
+        },
         error=None,
         source_references=refs,
         query_metadata={
@@ -704,6 +752,9 @@ def search_logs(
     ).to_dict()
 
 
+_RESOLVE_INDEX_LOCK = threading.Lock()
+
+
 def resolve_entity(
     name_or_id: str | None,
     *,
@@ -719,10 +770,46 @@ def resolve_entity(
     """Resolve an identifier, email, handle, name, or IP deterministically without fuzzy merging."""
     t0 = time.perf_counter()
     executed_at = _utc_now_iso()
+    from core.entities.resolve import build_structured_data_index, resolve_entity_records
+
+    if index is None and store is not None:
+        import tempfile
+
+        _idx_cache = getattr(resolve_entity, "_index_cache", None)
+        if _idx_cache is None:
+            _idx_cache = {}
+            resolve_entity._index_cache = _idx_cache
+        tmp_root = str(Path(tempfile.gettempdir()).resolve()).lower()
+        is_temp_dir = any(
+            str(Path(p).resolve()).lower().startswith(tmp_root)
+            for p in (logs_dir, emails_dir, slack_dir, dataset_root)
+            if p is not None
+        )
+        if not is_temp_dir:
+            cache_key = (
+                str(getattr(store, "sqlite_path", "") or ""),
+                str(logs_dir or ""),
+                str(emails_dir or ""),
+                str(slack_dir or ""),
+                str(dataset_root or ""),
+            )
+            with _RESOLVE_INDEX_LOCK:
+                index = _idx_cache.get(cache_key)
+                if index is None:
+                    index = build_structured_data_index(
+                        store=store,
+                        logs_dir=logs_dir,
+                        emails_dir=emails_dir,
+                        slack_dir=slack_dir,
+                        dataset_root=dataset_root,
+                        load_logs=include_log_candidates,
+                    )
+                    if len(_idx_cache) >= 8:
+                        _idx_cache.clear()
+                    _idx_cache[cache_key] = index
+
     snapshot_info = index.snapshot_info if index is not None else (_extract_db_snapshot_info(store) if store is not None else {})
     try:
-        from core.entities.resolve import resolve_entity_records
-
         res = resolve_entity_records(
             name_or_id,
             store=store,

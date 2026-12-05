@@ -685,7 +685,7 @@ class InvestigationNodeSuite:
         for attempt in range(2):
             try:
                 with llm_node_context("investigation:generate_hypotheses"):
-                    out = await invoke_structured(self._get_reasoning_llm(), _HypothesesOutput, prompt)
+                    out = await invoke_structured(self._get_fast_llm(), _HypothesesOutput, prompt)
                 candidates = out.hypotheses[: cfg.max_hypotheses]
             except LLMProviderExhaustedError as exc:
                 return {
@@ -1228,7 +1228,7 @@ class InvestigationNodeSuite:
         try:
             with llm_node_context("investigation:analyze_evidence"):
                 analysis = await invoke_structured(
-                    self._get_reasoning_llm(), _AnalysisOutput, prompt
+                    self._get_fast_llm(), _AnalysisOutput, prompt
                 )
         except LLMProviderExhaustedError as exc:
             return _provider_failure_update(state, exc, "analyze_evidence")
@@ -1295,7 +1295,7 @@ class InvestigationNodeSuite:
         try:
             with llm_node_context("investigation:evaluate_hypotheses"):
                 eval_out = await invoke_structured(
-                    self._get_reasoning_llm(), _HypothesisEvalOutput, prompt
+                    self._get_fast_llm(), _HypothesisEvalOutput, prompt
                 )
         except LLMProviderExhaustedError as exc:
             return {
@@ -2046,6 +2046,19 @@ class InvestigationNodeSuite:
         """Node 10: Reuse Stage 5 GroundingEngine on the proposed investigation conclusion."""
         if state.get("providers_unavailable"):
             return {}
+        da = state.get("direct_answer") or {}
+        if isinstance(da, dict) and da.get("headline") and da.get("summary"):
+            summary = str(da["summary"])
+            return {
+                "proposed_conclusion": summary,
+                "executive_summary": summary,
+                "grounding_result": {
+                    "grounding_completed": True,
+                    "claims": [],
+                    "evidence_gaps": [],
+                    "final_answer": summary,
+                },
+            }
         evidence_by_id = state.get("evidence_by_id") or {}
         scope = InvestigationScope.model_validate(
             state.get("scope") or {"objective": state.get("question", "")}

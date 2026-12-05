@@ -133,7 +133,9 @@ async def run_single_question(
             now = time.perf_counter()
             if isinstance(update, dict):
                 for node_name, node_payload in update.items():
-                    per_node_s[node_name] = round(per_node_s.get(node_name, 0.0) + (now - t_node), 3)
+                    dt = now - t_node
+                    per_node_s[node_name] = round(per_node_s.get(node_name, 0.0) + dt, 3)
+                    print(f"  [{entry['id']}] {node_name}: {dt:.2f}s", flush=True)
                     if isinstance(node_payload, dict):
                         final_state.update(node_payload)
             t_node = now

@@ -66,14 +66,18 @@ ProviderBuilder = Callable[[str, LLMSettings, float], BaseChatModel]
 
 
 def _build_gemini(model_name: str, settings: LLMSettings, temperature: float) -> BaseChatModel:
-    return ChatGoogleGenerativeAI(
-        model=model_name,
-        google_api_key=settings.get_api_key("gemini"),
-        temperature=temperature,
-        timeout=settings.llm_timeout_seconds,
-        max_retries=0,
-        cache=False,
-    )
+    kwargs: dict[str, Any] = {
+        "model": model_name,
+        "google_api_key": settings.get_api_key("gemini"),
+        "timeout": settings.llm_timeout_seconds,
+        "max_retries": 0,
+        "cache": False,
+    }
+    if "3.5-flash-lite" in model_name:
+        kwargs["thinking_level"] = "low"
+    else:
+        kwargs["temperature"] = temperature
+    return ChatGoogleGenerativeAI(**kwargs)
 
 
 def _build_groq(model_name: str, settings: LLMSettings, temperature: float) -> BaseChatModel:
@@ -466,6 +470,8 @@ class ResilientChatModel(BaseChatModel):
             and self.service_unavailable_cooldown_seconds > 0
         ):
             cooldowns.set_cooldown(key, self.service_unavailable_cooldown_seconds)
+            if tracker is not None:
+                tracker.mark_provider_exhausted(key, f"503 unavailable: {classified}")
         elif isinstance(classified, LLMRateLimitError):
             wait_s = retry_after if retry_after is not None else 15.0
             cooldowns.set_cooldown(key, max(wait_s + 0.5, 5.0))

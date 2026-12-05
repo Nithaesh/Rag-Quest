@@ -81,6 +81,13 @@ def evaluate_stopping_decision(
             False,
         )
 
+    if iteration_count >= 1 and state.get("primary_entities") and len(state.get("evidence_by_id") or {}) >= 4:
+        return (
+            "FINISH",
+            "Primary entities and multi-source evidence gathered in first pass.",
+            False,
+        )
+
     return (
         "CONTINUE",
         "Unresolved hypotheses or evidence gaps remain within budget.",
