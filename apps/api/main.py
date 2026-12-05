@@ -26,6 +26,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Initialize and tear down application-scoped registry and LangGraph instances."""
     settings = getattr(app.state, "settings", None) or ApiSettings()
     registry = create_integrated_registry()
+    if registry.mode == "real":
+        try:
+            from core.ingest.embed import get_shared_embedder
+
+            get_shared_embedder()
+        except Exception as exc:
+            logger.warning("Startup embedder warm-up skipped: %s", exc)
     readiness = check_readiness(tool_mode=registry.mode)
     for comp_name, comp_status in readiness.components.items():
         if not comp_status.ready:

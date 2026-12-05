@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 class InvestigationConfig(BaseModel):
     """Configurable iteration, tool-call, and retention budgets."""
 
-    max_iterations: int = Field(default=4, ge=1, le=10)
+    max_iterations: int = Field(default=3, ge=1, le=10)
     max_tool_calls: int = Field(default=30, ge=1, le=60)
     max_hypotheses: int = Field(default=5, ge=1, le=10)
     max_evidence_items: int = Field(default=80, ge=1, le=200)
@@ -29,7 +29,7 @@ def load_investigation_config() -> InvestigationConfig:
             return default
 
     return InvestigationConfig(
-        max_iterations=_int_env("INVESTIGATION_MAX_ITERATIONS", 4),
+        max_iterations=_int_env("INVESTIGATION_MAX_ITERATIONS", 3),
         max_tool_calls=_int_env("INVESTIGATION_MAX_TOOL_CALLS", 30),
         max_hypotheses=_int_env("INVESTIGATION_MAX_HYPOTHESES", 5),
         max_evidence_items=_int_env("INVESTIGATION_MAX_EVIDENCE_ITEMS", 80),

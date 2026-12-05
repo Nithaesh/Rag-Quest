@@ -270,28 +270,35 @@ class HybridRetriever:
         if not variants:
             variants = [query.strip()]
 
+        from concurrent.futures import ThreadPoolExecutor
+
         ranked_lists: list[list[RetrievedChunk]] = []
         weights: list[float] = []
-        for idx, variant in enumerate(variants):
-            weight = 1.0 if idx == 0 else 0.8
-            dense_hits = self.dense.search(
-                variant,
-                top_k=self.settings.dense_top_k,
-                filters=filters,
-                allowed_source_types=allowed_source_types,
-            )
-            sparse_hits = self.sparse.search(
-                variant,
-                top_k=self.settings.sparse_top_k,
-                filters=filters,
-                allowed_source_types=allowed_source_types,
-            )
-            if dense_hits:
-                ranked_lists.append(dense_hits)
-                weights.append(weight)
-            if sparse_hits:
-                ranked_lists.append(sparse_hits)
-                weights.append(weight)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for idx, variant in enumerate(variants):
+                weight = 1.0 if idx == 0 else 0.8
+                dense_fut = pool.submit(
+                    self.dense.search,
+                    variant,
+                    top_k=self.settings.dense_top_k,
+                    filters=filters,
+                    allowed_source_types=allowed_source_types,
+                )
+                sparse_fut = pool.submit(
+                    self.sparse.search,
+                    variant,
+                    top_k=self.settings.sparse_top_k,
+                    filters=filters,
+                    allowed_source_types=allowed_source_types,
+                )
+                dense_hits = dense_fut.result()
+                sparse_hits = sparse_fut.result()
+                if dense_hits:
+                    ranked_lists.append(dense_hits)
+                    weights.append(weight)
+                if sparse_hits:
+                    ranked_lists.append(sparse_hits)
+                    weights.append(weight)
 
         if not ranked_lists:
             return [], variants, 0

@@ -1300,7 +1300,7 @@ def _coverage_support(
         if _matches_primary(f"{cit} {ev.get('content') or ''}", primary_entities) or in_thread:
             comms.append(ev)
     comms.sort(key=lambda ev: (str(ev.get("timestamp") or ""), citation_of(ev)))
-    comms = comms[: max(12, limit - len(docs))]
+    comms = comms[: max(32, limit)]
 
     out: list[DirectAnswerSupport] = []
     seen: set[str] = set()

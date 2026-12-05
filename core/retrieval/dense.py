@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from qdrant_client import QdrantClient, models
@@ -18,6 +20,10 @@ from core.retrieval.models import (
     SparseSearchError,
     normalize_filters,
 )
+
+_QDRANT_LOCK = Lock()
+_QDRANT_CLIENTS: dict[str, QdrantClient] = {}
+_QUERY_VEC_CACHE: dict[str, list[float]] = {}
 
 
 def _match_condition(key: str, values: tuple[str, ...]) -> models.FieldCondition:
@@ -161,29 +167,44 @@ class DenseRetriever:
             )
 
         try:
-            query_vector = self._get_embedder().embed_query(query)
+            cache_key = query.strip()
+            query_vector = _QUERY_VEC_CACHE.get(cache_key)
+            if query_vector is None:
+                query_vector = self._get_embedder().embed_query(query)
+                if len(_QUERY_VEC_CACHE) >= 512:
+                    _QUERY_VEC_CACHE.clear()
+                _QUERY_VEC_CACHE[cache_key] = query_vector
         except Exception as exc:
             raise DenseSearchError(f"Failed to embed query: {exc}") from exc
 
         qdrant_filter = build_qdrant_filter(normalized)
+        resolved_path = str(self.qdrant_path.resolve())
+        is_temp = resolved_path.lower().startswith(str(Path(tempfile.gettempdir()).resolve()).lower())
         client: QdrantClient | None = None
         try:
-            client = QdrantClient(path=str(self.qdrant_path))
-            if not client.collection_exists(self.collection_name):
-                raise DenseSearchError(
-                    f"Qdrant collection '{self.collection_name}' does not exist in "
-                    f"'{self.qdrant_path}'"
-                )
+            with _QDRANT_LOCK:
+                if is_temp:
+                    client = QdrantClient(path=str(self.qdrant_path))
+                else:
+                    client = _QDRANT_CLIENTS.get(resolved_path)
+                    if client is None:
+                        client = QdrantClient(path=str(self.qdrant_path))
+                        _QDRANT_CLIENTS[resolved_path] = client
+                if not client.collection_exists(self.collection_name):
+                    raise DenseSearchError(
+                        f"Qdrant collection '{self.collection_name}' does not exist in "
+                        f"'{self.qdrant_path}'"
+                    )
 
-            response = client.query_points(
-                collection_name=self.collection_name,
-                query=query_vector,
-                query_filter=qdrant_filter,
-                limit=limit,
-                with_payload=True,
-                with_vectors=False,
-            )
-            points = list(response.points)
+                response = client.query_points(
+                    collection_name=self.collection_name,
+                    query=query_vector,
+                    query_filter=qdrant_filter,
+                    limit=limit,
+                    with_payload=True,
+                    with_vectors=False,
+                )
+                points = list(response.points)
         except DenseSearchError:
             raise
         except Exception as exc:
@@ -192,7 +213,7 @@ class DenseRetriever:
                 f"'{self.qdrant_path}': {exc}"
             ) from exc
         finally:
-            if client is not None:
+            if is_temp and client is not None:
                 client.close()
 
         if not points:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -61,7 +62,6 @@ from core.agents.investigation.prompts import (
 from core.agents.investigation.routing import evaluate_stopping_decision
 from core.agents.investigation.state import InvestigationState
 from core.agents.preflight import check_llm_health, check_readiness, is_small_local_model
-from core.agents.tool_errors import ToolError
 from core.agents.tool_registry import ToolRegistry
 from core.llm.audit import get_current_audit_tracker, llm_node_context
 from core.llm.exceptions import LLMError, LLMProviderExhaustedError
@@ -383,6 +383,42 @@ class InvestigationNodeSuite:
         self._grounding_llm = grounding_llm
         self._default_config = config or load_investigation_config()
         self._llm_health: dict[str, Any] = {}
+        self._tool_cache: dict[str, Any] = {}
+
+    async def _execute_cached_tool(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any],
+        *,
+        raise_on_error: bool = False,
+    ) -> Any:
+        sig = action_signature(tool_name, arguments)
+        if sig in self._tool_cache:
+            return self._tool_cache[sig]
+        res = await self.registry.aexecute(tool_name, arguments, raise_on_error=raise_on_error)
+        if getattr(res, "success", False):
+            self._tool_cache[sig] = res
+        return res
+
+    async def _execute_tools_parallel(
+        self,
+        calls: list[tuple[str, dict[str, Any]]],
+        *,
+        concurrency: int = 4,
+        raise_on_error: bool = False,
+    ) -> list[Any]:
+        sem = asyncio.Semaphore(max(1, concurrency))
+
+        async def _run_one(tname: str, targs: dict[str, Any]) -> Any:
+            async with sem:
+                try:
+                    return await self._execute_cached_tool(
+                        tname, targs, raise_on_error=raise_on_error
+                    )
+                except Exception as exc:
+                    return exc
+
+        return list(await asyncio.gather(*(_run_one(n, a) for n, a in calls)))
 
     def _get_fast_llm(self) -> BaseChatModel:
         if self._fast_llm is None:
@@ -535,10 +571,23 @@ class InvestigationNodeSuite:
         seed_calls: list[tuple[str, dict[str, Any], bool]] = []
         if question:
             if self.registry.has_tool("search_documents") and self.registry.get("search_documents").is_available(self.registry.mode):
-                seed_calls.append(("search_documents", {"query": question, "k": 5}, False))
+                seed_calls.append(("search_documents", {"query": question, "k": 8}, False))
             if self.registry.has_tool("query_sql") and self.registry.get("query_sql").is_available(self.registry.mode):
                 seed_calls.append(("query_sql", {"question": question, "max_rows": 25, "use_llm": False}, True))
+            # Phase 2: extract generic identifiers/filenames/IPs/buckets from question for exact-match lookups.
+            q_ids = re.findall(
+                r"\b[A-Z]{2,6}-\d{2,}(?:-\d{2,})?\b|\b[A-Za-z0-9_.-]+\.(?:csv|log|json|pdf|docx|md|txt)\b|\b(?:\d{1,3}\.){3}\d{1,3}\b|s3://[a-z0-9._-]+",
+                question,
+            )
+            for qid in list(dict.fromkeys(q_ids))[:4]:
+                if self.registry.has_tool("search_comms") and self.registry.get("search_comms").is_available(self.registry.mode):
+                    seed_calls.append(("search_comms", {"query": qid, "k": 8}, False))
+                if self.registry.has_tool("search_logs") and self.registry.get("search_logs").is_available(self.registry.mode):
+                    seed_calls.append(("search_logs", {"query": qid, "limit": 20}, False))
+                if re.fullmatch(r"[A-Z]{2,6}-\d{2,}(?:-\d{2,})?", qid) and self.registry.has_tool("resolve_entity"):
+                    seed_calls.append(("resolve_entity", {"name_or_id": qid}, True))
 
+        planned_seeds: list[tuple[str, dict[str, Any], bool]] = []
         for tname, targs, pin_rows in seed_calls:
             if tool_call_count >= cfg.max_tool_calls:
                 break
@@ -547,7 +596,14 @@ class InvestigationNodeSuite:
                 continue
             previous_actions.append(sig)
             tool_call_count += 1
-            res = await self.registry.aexecute(tname, targs, raise_on_error=False)
+            planned_seeds.append((tname, targs, pin_rows))
+
+        seed_results = await self._execute_tools_parallel(
+            [(n, a) for n, a, _ in planned_seeds], concurrency=4, raise_on_error=False
+        )
+        for (_tname, targs, pin_rows), res in zip(planned_seeds, seed_results):
+            if isinstance(res, Exception):
+                continue
             counts_by_st: dict[str, int] = {}
             for ev in res.evidence:
                 st_key = str(ev.source_type or "unknown").upper()
@@ -764,31 +820,32 @@ class InvestigationNodeSuite:
             global_cap=max(120, cfg.max_evidence_items),
         )
 
+        queued_calls: list[Any] = []
         for call in plan.tool_calls:
             if tool_call_count >= cfg.max_tool_calls:
                 break
             sig = action_signature(call.tool_name, call.arguments)
             if sig in previous_actions:
                 continue
-
             previous_actions.append(sig)
             tool_call_count += 1
             calls_this_iter += 1
+            queued_calls.append(call)
 
-            try:
-                result = await self.registry.aexecute(
-                    call.tool_name,
-                    call.arguments,
-                    raise_on_error=True,
-                )
-            except ToolError as exc:
+        exec_results = await self._execute_tools_parallel(
+            [(c.tool_name, c.arguments) for c in queued_calls],
+            concurrency=4,
+            raise_on_error=True,
+        )
+        for call, result in zip(queued_calls, exec_results):
+            if isinstance(result, Exception):
                 logger.warning(
                     "Investigation tool '%s' failed (iter=%d): %s",
                     call.tool_name,
                     iteration_count,
-                    exc,
+                    result,
                 )
-                errors.append(f"iter{iteration_count}:{call.tool_name}: {exc}")
+                errors.append(f"iter{iteration_count}:{call.tool_name}: {result}")
                 tool_results.append(
                     {
                         "iteration": iteration_count,
@@ -796,7 +853,7 @@ class InvestigationNodeSuite:
                         "arguments": call.arguments,
                         "mode": self.registry.mode,
                         "success": False,
-                        "error": str(exc),
+                        "error": str(result),
                         "evidence_by_type": {},
                         "data_preview": "",
                         "evidence_ids": [],
@@ -882,6 +939,8 @@ class InvestigationNodeSuite:
         consecutive_empty = 0
 
         for depth in range(1, 3):
+            if depth == 2 and primary_entities and pivoted_ids:
+                break
             if primary_entities:
                 new_pivots = extract_scoped_pivots(
                     book.export_evidence_map(),
@@ -952,6 +1011,7 @@ class InvestigationNodeSuite:
                         )
                     )
 
+                queued_pivots: list[tuple[str, dict[str, Any]]] = []
                 for tname, targs in pivot_calls:
                     if tool_call_count >= cfg.max_tool_calls:
                         break
@@ -959,19 +1019,26 @@ class InvestigationNodeSuite:
                         self.registry.mode
                     ):
                         continue
-
                     sig = action_signature(tname, targs)
                     if sig in previous_actions:
                         continue
                     previous_actions.append(sig)
                     tool_call_count += 1
                     ran_tools.append(tname)
+                    queued_pivots.append((tname, targs))
 
-                    res = await self.registry.aexecute(tname, targs, raise_on_error=False)
+                pivot_results = await self._execute_tools_parallel(
+                    queued_pivots, concurrency=4, raise_on_error=False
+                )
+                for (tname, targs), res in zip(queued_pivots, pivot_results):
+                    if isinstance(res, Exception):
+                        errors.append(f"pivot:{tname}({entity_id}): {res}")
+                        continue
                     if not res.success and res.error:
                         errors.append(f"pivot:{tname}({entity_id}): {res.error}")
                     # Extend pivoting with resolved aliases/handles/names from resolve_entity
                     if tname == "resolve_entity" and res.success and isinstance(res.data, dict):
+                        extra_queued: list[tuple[str, dict[str, Any], str]] = []
                         for alias_key in ("handle", "name", "display_name", "canonical_name"):
                             alias_val = str(res.data.get(alias_key) or "").strip()
                             if alias_val and alias_val not in pivoted_ids and len(alias_val) >= 3:
@@ -991,11 +1058,20 @@ class InvestigationNodeSuite:
                                     previous_actions.append(esig)
                                     tool_call_count += 1
                                     ran_tools.append(f"{extra_tool}({alias_val})")
-                                    eres = await self.registry.aexecute(extra_tool, extra_args, raise_on_error=False)
-                                    for eev in eres.evidence:
-                                        est = str(eev.source_type or "unknown").upper()
-                                        if book.add(eev.model_dump(mode="json"), pinned=(est == "SQL"), pivot_ids=set(pivoted_ids)):
-                                            added_for_entity += 1
+                                    extra_queued.append((extra_tool, extra_args, alias_val))
+                        if extra_queued:
+                            extra_results = await self._execute_tools_parallel(
+                                [(et, ea) for et, ea, _ in extra_queued],
+                                concurrency=4,
+                                raise_on_error=False,
+                            )
+                            for eres in extra_results:
+                                if isinstance(eres, Exception):
+                                    continue
+                                for eev in eres.evidence:
+                                    est = str(eev.source_type or "unknown").upper()
+                                    if book.add(eev.model_dump(mode="json"), pinned=(est == "SQL"), pivot_ids=set(pivoted_ids)):
+                                        added_for_entity += 1
                     counts_by_st: dict[str, int] = {}
                     for ev in res.evidence:
                         st_key = str(ev.source_type or "unknown").upper()
@@ -1475,7 +1551,7 @@ class InvestigationNodeSuite:
         *,
         question: str = "",
         pinned_ids: list[str] | None = None,
-        max_items: int = 30,
+        max_items: int = 18,
     ) -> tuple[str, dict[str, str]]:
         """Build short E1..En references and a prompt-ready evidence block."""
         pinned = set(pinned_ids or [])
@@ -1513,7 +1589,7 @@ class InvestigationNodeSuite:
             ref = f"E{idx}"
             eid = str(ev.get("evidence_id") or f"prompt-{idx}")
             ref_map[ref] = eid
-            content = re.sub(r"\s+", " ", str(ev.get("content") or ""))[:520]
+            content = re.sub(r"\s+", " ", str(ev.get("content") or ""))[:400]
             lines.append(f"[{ref}] {ev.get('citation')}\n{content}")
         return "\n\n".join(lines), ref_map
 
@@ -1756,7 +1832,7 @@ class InvestigationNodeSuite:
             evidence_by_id,
             question=question_text,
             pinned_ids=pinned_ids,
-            max_items=32,
+            max_items=18,
         )
         prompt = DIRECT_ANSWER_PROMPT.format(
             question=question_text,
@@ -1765,15 +1841,13 @@ class InvestigationNodeSuite:
 
         raw: _AnswerOutput | None = None
         last_exc: Exception | None = None
-        for attempt in range(2):
-            try:
-                llm = self._get_reasoning_llm() if attempt == 0 else self._get_fast_llm()
-                with llm_node_context("investigation:answer_question"):
-                    raw = await invoke_structured(llm, _AnswerOutput, prompt)
-                break
-            except (LLMError, ValidationError, ValueError) as exc:
-                last_exc = exc
-                logger.warning("answer_question attempt %d failed: %s", attempt + 1, exc)
+        try:
+            llm = self._get_reasoning_llm()
+            with llm_node_context("investigation:answer_question"):
+                raw = await invoke_structured(llm, _AnswerOutput, prompt)
+        except (LLMError, ValidationError, ValueError) as exc:
+            last_exc = exc
+            logger.warning("answer_question failed: %s", exc)
 
         if raw is None:
             return {

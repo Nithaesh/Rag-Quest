@@ -18,12 +18,12 @@ providers:
 
 generation:
   temperature: 0.0
-  timeout_seconds: 120
+  timeout_seconds: 35
 
 retry:
-  max_retries: 2
+  max_retries: 1
   min_wait_seconds: 1.0
-  max_wait_seconds: 8.0
+  max_wait_seconds: 4.0
 
 cache:
   enabled: true

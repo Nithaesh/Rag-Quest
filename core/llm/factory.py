@@ -471,6 +471,9 @@ class ResilientChatModel(BaseChatModel):
             cooldowns.set_cooldown(key, max(wait_s + 0.5, 5.0))
         elif candidate.provider == "ollama":
             cooldowns.set_cooldown(key, 60.0)
+        elif "timeout" in str(classified).lower() or "timed out" in str(classified).lower():
+            if tracker is not None:
+                tracker.mark_provider_exhausted(key, f"timeout: {classified}")
 
         if not should_fallback_on_error(classified):
             logger.error(
