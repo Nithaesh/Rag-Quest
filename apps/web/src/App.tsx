@@ -9,7 +9,12 @@ import { SourcesScreen } from "./sources/SourcesScreen";
 export function App() {
   return (
     <BrowserRouter>
-      <div className="min-h-screen flex flex-col">
+      <div className="dynamic-backdrop" aria-hidden="true">
+        <div className="dynamic-backdrop__orb dynamic-backdrop__orb--1" />
+        <div className="dynamic-backdrop__orb dynamic-backdrop__orb--2" />
+        <div className="dynamic-backdrop__orb dynamic-backdrop__orb--3" />
+      </div>
+      <div className="relative z-10 min-h-screen flex flex-col">
         <Header />
         <Routes>
           <Route path="/" element={<AskScreen />} />

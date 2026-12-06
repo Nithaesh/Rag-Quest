@@ -43,6 +43,11 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-inout: cubic-bezier(0.76, 0, 0.24, 1);
 
+  /* Theme-adaptive dynamic backdrop auras */
+  --bg-aura-1: rgba(169, 203, 176, 0.20);
+  --bg-aura-2: rgba(82, 179, 170, 0.15);
+  --bg-aura-3: rgba(172, 134, 189, 0.12);
+
   color-scheme: dark;
 }
 
@@ -67,6 +72,10 @@
   --log: #B98A2E;
   --email: #8B5E9B;
   --slack: #5E8C4A;
+
+  --bg-aura-1: rgba(109, 155, 120, 0.24);
+  --bg-aura-2: rgba(76, 106, 146, 0.16);
+  --bg-aura-3: rgba(166, 126, 43, 0.13);
 
   color-scheme: light;
 }
@@ -94,6 +103,10 @@
   --email: #B58CC9;
   --slack: #79B87A;
 
+  --bg-aura-1: rgba(212, 180, 117, 0.18);
+  --bg-aura-2: rgba(73, 184, 176, 0.16);
+  --bg-aura-3: rgba(120, 162, 212, 0.16);
+
   color-scheme: dark;
 }
 
@@ -108,13 +121,97 @@ body {
   margin: 0;
   padding: 0;
   min-height: 100%;
-  background: radial-gradient(circle at 22% 18%, var(--paper) 0%, var(--paper-deep) 100%);
-  background-attachment: fixed;
+  background-color: var(--paper-deep);
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: 16px;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
+  transition: background-color 500ms var(--ease-inout), color 300ms var(--ease-inout);
+}
+
+/* Theme-adaptive dynamic color-changing gradient backdrop */
+@keyframes aura-drift-a {
+  0%, 100% {
+    transform: translate3d(-6%, -4%, 0) scale(1);
+    filter: hue-rotate(0deg);
+  }
+  50% {
+    transform: translate3d(10%, 8%, 0) scale(1.14);
+    filter: hue-rotate(18deg);
+  }
+}
+
+@keyframes aura-drift-b {
+  0%, 100% {
+    transform: translate3d(6%, 4%, 0) scale(1.05);
+    filter: hue-rotate(0deg);
+  }
+  50% {
+    transform: translate3d(-10%, -8%, 0) scale(0.95);
+    filter: hue-rotate(-20deg);
+  }
+}
+
+@keyframes aura-drift-c {
+  0%, 100% {
+    transform: translate3d(0, 6%, 0) scale(1);
+    opacity: 0.7;
+  }
+  50% {
+    transform: translate3d(8%, -6%, 0) scale(1.12);
+    opacity: 1;
+  }
+}
+
+.dynamic-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: linear-gradient(135deg, var(--paper) 0%, var(--paper-deep) 100%);
+  transition: background 600ms var(--ease-inout);
+}
+
+.dynamic-backdrop__orb {
+  position: absolute;
+  border-radius: 9999px;
+  will-change: transform, filter;
+  transition: background 600ms var(--ease-inout);
+}
+
+.dynamic-backdrop__orb--1 {
+  width: 62vw;
+  height: 62vw;
+  max-width: 860px;
+  max-height: 860px;
+  top: -18%;
+  left: -12%;
+  background: radial-gradient(circle, var(--bg-aura-1) 0%, transparent 68%);
+  animation: aura-drift-a 16s ease-in-out infinite;
+}
+
+.dynamic-backdrop__orb--2 {
+  width: 56vw;
+  height: 56vw;
+  max-width: 780px;
+  max-height: 780px;
+  bottom: -20%;
+  right: -10%;
+  background: radial-gradient(circle, var(--bg-aura-2) 0%, transparent 68%);
+  animation: aura-drift-b 20s ease-in-out infinite;
+}
+
+.dynamic-backdrop__orb--3 {
+  width: 48vw;
+  height: 48vw;
+  max-width: 680px;
+  max-height: 680px;
+  top: 28%;
+  left: 34%;
+  background: radial-gradient(circle, var(--bg-aura-3) 0%, transparent 70%);
+  animation: aura-drift-c 14s ease-in-out infinite;
 }
 
 :focus-visible {
@@ -431,7 +528,8 @@ body {
   .orbit-border,
   .kinetic-reveal,
   .shimmer-bar,
-  .signal-path {
+  .signal-path,
+  .dynamic-backdrop__orb {
     animation: none !important;
     stroke-dashoffset: 0 !important;
     transform: none !important;
