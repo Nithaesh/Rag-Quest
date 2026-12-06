@@ -1,0 +1,98 @@
+{
+  "p50_latency_s": 60.56,
+  "p95_latency_s": 60.56,
+  "avg_accuracy": 0.8797,
+  "slowest_nodes_s": [
+    [
+      "explore_data",
+      28.37
+    ],
+    [
+      "pivot_on_entities",
+      21.73
+    ],
+    [
+      "answer_question",
+      4.38
+    ],
+    [
+      "initialize_investigation",
+      3.76
+    ],
+    [
+      "execute_investigation_tools",
+      1.7
+    ],
+    [
+      "understand_question",
+      0.26
+    ],
+    [
+      "plan_investigation",
+      0.24
+    ],
+    [
+      "generate_hypotheses",
+      0.03
+    ],
+    [
+      "analyze_evidence",
+      0.02
+    ],
+    [
+      "evaluate_hypotheses",
+      0.02
+    ]
+  ],
+  "results": [
+    {
+      "id": "Q1",
+      "question": "Which creator received a major Q3 payout despite failing mandatory onboarding requirements? How much was paid, and who approved it?",
+      "total_latency_s": 60.556,
+      "per_node_latency_s": {
+        "initialize_investigation": 3.761,
+        "understand_question": 0.264,
+        "explore_data": 28.373,
+        "generate_hypotheses": 0.028,
+        "plan_investigation": 0.242,
+        "execute_investigation_tools": 1.7,
+        "pivot_on_entities": 21.726,
+        "refine_hypotheses": 0.002,
+        "analyze_evidence": 0.017,
+        "evaluate_hypotheses": 0.021,
+        "identify_evidence_gaps": 0.007,
+        "decide_next_step": 0.018,
+        "answer_question": 4.383,
+        "ground_investigation_findings": 0.002,
+        "synthesize_investigation_result": 0.012
+      },
+      "llm_calls": 11,
+      "tokens_in": 18749,
+      "tokens_out": 2012,
+      "providers": [
+        "gemini",
+        "groq"
+      ],
+      "models": [
+        "gemini-3.5-flash-lite",
+        "openai/gpt-oss-20b"
+      ],
+      "retries": 1,
+      "status": "completed",
+      "fact_accuracy": 0.9412,
+      "citation_accuracy": 0.8182,
+      "accuracy_score": 0.8797,
+      "matched_facts": 16,
+      "total_facts": 17,
+      "matched_citations": 9,
+      "total_citations": 11,
+      "missing_facts": [
+        "48,200"
+      ],
+      "missing_citations": [
+        "SLACK:\\s*SL-0159",
+        "SLACK:\\s*SL-0198"
+      ]
+    }
+  ]
+}

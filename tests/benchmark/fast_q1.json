@@ -1,0 +1,99 @@
+{
+  "p50_latency_s": 112.31,
+  "p95_latency_s": 112.31,
+  "avg_accuracy": 0.8503,
+  "slowest_nodes_s": [
+    [
+      "answer_question",
+      41.77
+    ],
+    [
+      "pivot_on_entities",
+      37.38
+    ],
+    [
+      "explore_data",
+      13.07
+    ],
+    [
+      "plan_investigation",
+      6.35
+    ],
+    [
+      "execute_investigation_tools",
+      3.11
+    ],
+    [
+      "initialize_investigation",
+      2.94
+    ],
+    [
+      "generate_hypotheses",
+      2.2
+    ],
+    [
+      "analyze_evidence",
+      2.11
+    ],
+    [
+      "evaluate_hypotheses",
+      2.05
+    ],
+    [
+      "identify_evidence_gaps",
+      1.23
+    ]
+  ],
+  "results": [
+    {
+      "id": "Q1",
+      "question": "Which creator received a major Q3 payout despite failing mandatory onboarding requirements? How much was paid, and who approved it?",
+      "total_latency_s": 112.314,
+      "per_node_latency_s": {
+        "initialize_investigation": 2.942,
+        "understand_question": 0.088,
+        "explore_data": 13.068,
+        "generate_hypotheses": 2.202,
+        "plan_investigation": 6.347,
+        "execute_investigation_tools": 3.112,
+        "pivot_on_entities": 37.378,
+        "refine_hypotheses": 0.0,
+        "analyze_evidence": 2.108,
+        "evaluate_hypotheses": 2.047,
+        "identify_evidence_gaps": 1.228,
+        "decide_next_step": 0.01,
+        "answer_question": 41.773,
+        "ground_investigation_findings": 0.001,
+        "synthesize_investigation_result": 0.008
+      },
+      "llm_calls": 19,
+      "tokens_in": 20734,
+      "tokens_out": 3390,
+      "providers": [
+        "gemini",
+        "groq"
+      ],
+      "models": [
+        "gemini-3.5-flash-lite",
+        "openai/gpt-oss-20b"
+      ],
+      "retries": 1,
+      "status": "completed",
+      "fact_accuracy": 0.8824,
+      "citation_accuracy": 0.8182,
+      "accuracy_score": 0.8503,
+      "matched_facts": 15,
+      "total_facts": 17,
+      "matched_citations": 9,
+      "total_citations": 11,
+      "missing_facts": [
+        "48,200",
+        "Diwali"
+      ],
+      "missing_citations": [
+        "SLACK:\\s*SL-0159",
+        "SLACK:\\s*SL-0198"
+      ]
+    }
+  ]
+}
