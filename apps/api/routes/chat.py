@@ -37,7 +37,7 @@ async def health_check(
     graph_ready = getattr(request.app.state, "qa_graph", None) is not None
     return HealthResponse(
         status="ok",
-        service="tracelens-api",
+        service="clarion-api",
         version=settings.api_version,
         tool_mode=registry.mode,
         graph_ready=graph_ready,

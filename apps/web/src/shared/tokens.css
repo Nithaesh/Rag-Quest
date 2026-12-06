@@ -384,6 +384,39 @@ body {
   animation: shimmer-sweep 2.2s linear infinite;
 }
 
+@keyframes signal-flow {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.signal-path {
+  stroke-dasharray: 6 6;
+  animation: signal-flow 1.8s linear infinite;
+}
+
+.spotlight-card {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(
+      340px circle at var(--mx, 50%) var(--my, 35%),
+      color-mix(in srgb, var(--sage-mint) 11%, transparent),
+      transparent 70%
+    ),
+    var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  transition: border-color 250ms var(--ease-out), transform 250ms var(--ease-out);
+}
+
+.spotlight-card:hover {
+  border-color: var(--hairline-strong);
+}
+
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: 300ms;
@@ -397,7 +430,8 @@ body {
   .evidence-drawer,
   .orbit-border,
   .kinetic-reveal,
-  .shimmer-bar {
+  .shimmer-bar,
+  .signal-path {
     animation: none !important;
     stroke-dashoffset: 0 !important;
     transform: none !important;

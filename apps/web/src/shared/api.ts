@@ -20,6 +20,23 @@ export interface SourceItem {
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
 
+export async function classifyQueryModeApi(
+  question: string,
+): Promise<"ask" | "investigate" | null> {
+  try {
+    const resp = await fetch(`${API_BASE}/api/classify-mode`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { mode?: string };
+    return data.mode === "ask" || data.mode === "investigate" ? data.mode : null;
+  } catch {
+    return null;
+  }
+}
+
 export function isMockMode(search?: string): boolean {
   if (typeof window === "undefined") return true;
   const query = search ?? window.location.search;

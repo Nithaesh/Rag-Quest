@@ -316,7 +316,7 @@ export function ReportScreen() {
           <button
             type="button"
             onClick={() =>
-              downloadTextFile("mwi-report.md", buildMarkdownReport(report), "text/markdown")
+              downloadTextFile("clarion-report.md", buildMarkdownReport(report), "text/markdown")
             }
             className="btn-primary-pill"
           >
@@ -325,7 +325,7 @@ export function ReportScreen() {
           <button
             type="button"
             onClick={() =>
-              downloadTextFile("mwi-report.html", buildHtmlReport(report), "text/html")
+              downloadTextFile("clarion-report.html", buildHtmlReport(report), "text/html")
             }
             className="btn-tertiary-pill"
           >

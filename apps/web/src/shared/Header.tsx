@@ -16,21 +16,33 @@ export function Header() {
       <button
         type="button"
         onClick={() => go("/")}
-        className="text-left bg-transparent border-0 p-0 cursor-pointer min-h-[44px] flex items-center gap-2.5"
+        className="text-left bg-transparent border-0 p-0 cursor-pointer min-h-[44px] flex items-center gap-2.5 group"
         style={{
           color: "var(--ink)",
           fontFamily: "var(--font-display)",
-          fontWeight: 400,
+          fontWeight: 500,
           fontSize: "20px",
-          letterSpacing: "-0.01em",
+          letterSpacing: "-0.02em",
         }}
       >
-        <span>MWI Investigator</span>
+        <svg
+          width="22"
+          height="22"
+          viewBox="0 0 24 24"
+          fill="none"
+          aria-hidden="true"
+          className="transition-transform duration-500 group-hover:rotate-45"
+        >
+          <circle cx="12" cy="12" r="9" stroke="var(--sage-mint)" strokeWidth="1.5" strokeOpacity="0.6" />
+          <circle cx="12" cy="12" r="4" fill="var(--sage-mint)" />
+          <path d="M12 2v4M12 18v4M2 12h4M18 12h4" stroke="var(--sage-mint)" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+        <span>Clarion</span>
       </button>
 
       <div className="flex items-center gap-4">
         <span
-          className="hidden sm:inline-flex items-center px-3 py-1 text-xs"
+          className="hidden sm:inline-flex items-center gap-2 px-3 py-1 text-xs"
           style={{
             backgroundColor: "var(--surface)",
             border: "1px solid var(--hairline)",
@@ -38,7 +50,8 @@ export function Header() {
             color: "var(--sage-mint)",
           }}
         >
-          Healthy · 5 sources
+          <span className="w-1.5 h-1.5 rounded-full idle-node-dot" style={{ backgroundColor: "var(--sage-mint)" }} aria-hidden="true" />
+          Multi-source engine ready
         </span>
 
         <button
