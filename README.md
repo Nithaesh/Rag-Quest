@@ -1,17 +1,20 @@
-# RagQuest
+# Clarion (RagQuest)
 
-Enterprise multi-source RAG investigation system built with **Python 3.11+**, **LangGraph**, **FastAPI**, and **React (TypeScript + Vite)**.
+Universal multi-source RAG & investigation system built with **Python 3.11+**, **LangGraph**, **FastAPI**, and **React (TypeScript + Vite)**.
 
-RagQuest investigates complex operational, financial, and security questions across structured databases (SQLite / DuckDB), unstructured documents (PDF, DOCX, Markdown, Text), communications (Email, Slack), and audit/system logs—producing citation-grounded reports with timelines, policy/control violation checks, and verifiable evidence drawers.
+Clarion answers direct document/knowledge questions in **Ask** mode and investigates complex operational, financial, and security questions in **Investigate** mode across structured databases (SQLite / DuckDB), unstructured documents (PDF, DOCX, Markdown, Text), communications (Email, Slack), and audit/system logs—producing citation-grounded answers and reports with timelines, policy/control checks, and verifiable evidence drawers.
 
 ---
 
 ## Key Features
 
+- **Automatic Ask vs. Investigate Routing (`POST /api/classify-mode`):**
+  - Automatically classifies incoming queries into direct **Ask** mode (`POST /api/chat`, `POST /api/chat/stream`) for general Q&A/document explanations or **Investigate** mode (`POST /api/investigate`) for multi-source forensic and root-cause analysis.
 - **Data-First LangGraph Investigation (`core/agents/investigation/`):**
   - Runs preflight readiness checks (`core/agents/preflight.py`) and explores structured + unstructured sources (`explore_data`, `pivot_on_entities`) before forming or refining hypotheses.
   - Scoped entity resolution and multi-hop pivoting across SQL rows, emails, Slack threads, logs, and policy documents.
-  - Deterministic, citation-grounded answer composition (`core/agents/investigation/answer_composer.py`) paired with structured LLM synthesis (`gemini`, `groq`, or local `ollama` via `core/llm/`).
+  - Deterministic, citation-grounded answer composition (`core/agents/investigation/answer_composer.py`) paired with structured LLM synthesis (`gemini`, `groq`, or local `ollama` via `core/llm/`) and automatic provider fallback.
+  - Low-latency execution via parallel tool calls, cached Qdrant/embedding clients, and bounded investigation depth.
 - **Canonical Citation Enforcement (`core/agents/tool_models.py`, `core/agents/investigation/citations.py`):**
   - Every claim is backed by verified evidence IDs and formatted using canonical locators:
     - `[DOC: <file>#p<page_or_section>]`
@@ -23,9 +26,9 @@ RagQuest investigates complex operational, financial, and security questions acr
   - Hybrid dense (Qdrant) + lexical (SQLite FTS5) retrieval with Slack/email thread expansion and actor resolution.
   - Read-only DuckDB analytical SQL execution with `sqlglot` AST validation (`core/structured/validate.py`) and NL-to-SQL (`core/structured/nl2sql.py`).
   - Line-preserving log search and UTC timeline construction.
-- **FastAPI + SSE Backend (`apps/api/`) & React Frontend (`apps/web/`):**
-  - Real-time investigation streaming (`/api/investigate`, `/api/investigate/{run_id}/stream`), readiness diagnostics (`/api/health/readiness`), debug traces (`/api/investigate/{run_id}/debug`), and live source file upload + ingestion (`/api/sources/upload`).
-  - Interactive React UI with Investigation view, Report export (Markdown / HTML), Evidence drawer, and Diagnostics panel.
+- **FastAPI + SSE Backend (`apps/api/`) & Interactive React Frontend (`apps/web/`):**
+  - Real-time investigation streaming (`/api/investigate`, `/api/investigate/{run_id}/stream`), readiness diagnostics (`/api/health/readiness`), debug traces (`/api/investigate/{run_id}/debug`), and live source auto-sync + file upload (`/api/sources`, `/api/sources/upload`).
+  - Interactive React UI with Ask & Investigation views, Source Constellation, Evidence drawer, Report export (`/api/investigate/{run_id}/report`), theme-adaptive dynamic gradient backdrop (`dark`, `light`, `slate`), and a scroll-compact bottom navigation dock.
 
 ---
 
@@ -123,9 +126,12 @@ npm run dev
 
 Key API endpoints:
 - `GET /health` & `GET /api/health/readiness` — store and LLM readiness checks
+- `POST /api/classify-mode` — automatic Ask vs. Investigate routing
+- `POST /api/chat` & `POST /api/chat/stream` — direct Ask mode Q&A
 - `POST /api/investigate` & `GET /api/investigate/{run_id}/stream` — start and stream an investigation
-- `GET /api/investigate/{run_id}/debug` — inspect node trace, evidence counts, and diagnostics
-- `POST /api/sources/upload` — upload and ingest new source files into `data/raw/`
+- `GET /api/investigate/{run_id}/report` & `GET /api/investigate/{run_id}/debug` — report export, node trace, and diagnostics
+- `GET /api/evidence/{evidence_id}` — fetch verified evidence details
+- `GET /api/sources` & `POST /api/sources/upload` — list and upload/ingest source files in `data/raw/`
 
 ---
 
