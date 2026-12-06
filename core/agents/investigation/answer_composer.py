@@ -435,7 +435,7 @@ def resolve_related_rows(
                 continue
             score = 0
             if value.lower() == cand_pk.lower():
-                score += 6
+                score += 10
             if value.lower() in {v.lower() for v in cand_row.values()}:
                 score += 4
             field_stem = re.sub(r"_(?:id|by)$", "", key.lower())
@@ -443,7 +443,9 @@ def resolve_related_rows(
             if field_stem and (field_stem in table or table.startswith(field_stem[:4])):
                 score += 3
             if any(k in cand_row for k in ("name", "email", "handle", "title")):
-                score += 2
+                score += 4
+            if current_citation and table and table in current_citation.lower():
+                score -= 8
             candidates.append((score, ev))
         candidates.sort(key=lambda pair: pair[0], reverse=True)
         if candidates and citation_of(candidates[0][1]) not in seen:
@@ -488,6 +490,8 @@ def _approver(row: Mapping[str, str], related: Sequence[tuple[str, Mapping[str, 
         if any(tok in low for tok in ("approv", "authoriz", "signoff", "reviewed")):
             for _rel_key, rel_ev in related:
                 rel_row = parse_row(str(rel_ev.get("content") or ""))
+                if not ("name" in rel_row or "emp_id" in rel_row):
+                    continue
                 rel_id = str(rel_row.get("emp_id") or rel_row.get("id") or pk_of(rel_ev)).strip()
                 if value.lower() in {v.lower() for v in rel_row.values()} or value.lower() == rel_id.lower():
                     name = str(rel_row.get("name") or "").strip()
@@ -903,6 +907,7 @@ def _policy_check(
             continue
         low = sentence.lower()
         violation: str | None = None
+        violating_row_ev: Mapping[str, Any] | None = None
         checked_this_rule = False
         # Categorical equality constraints, e.g. field = 'VALUE'.
         for field, expected in re.findall(r"\b([a-z][a-z0-9_]{2,})\s*=\s*'([^']+)'", low):
@@ -916,6 +921,7 @@ def _policy_check(
                     violation = (
                         f"{field}={actual} violates rule '{_truncate_words(sentence, 180)}'"
                     )
+                    violating_row_ev = row_ev
                     break
             if violation:
                 break
@@ -960,6 +966,7 @@ def _policy_check(
                             f"{field}={actual_raw} (requires {op} {raw_num}) "
                             f"violates rule '{_truncate_words(sentence, 180)}'"
                         )
+                        violating_row_ev = row_ev
                         break
                     items.append(
                         DirectAnswerItem(
@@ -991,7 +998,7 @@ def _policy_check(
             ran_checks += 1
             cits = [dcit]
             eids = [evidence_id_of(doc_ev)]
-            sql_source = next((ev for ev in rows if citation_of(ev)), None)
+            sql_source = violating_row_ev or next((ev for ev in rows if citation_of(ev)), None)
             if sql_source is None:
                 sql_source = next((ev for ev in (record_evidence or []) if citation_of(ev)), None)
             sql_cit = citation_of(sql_source) if sql_source else ""
@@ -1567,8 +1574,66 @@ def compose_answer(
             )
         )
 
-    # Amounts and approval are derived from the most relevant row that has them.
+    # Amounts and approval are derived from relevant rows (aggregating multiple payouts/transactions).
+    amt_rows: list[tuple[Mapping[str, Any], dict[str, str]]] = []
+    seen_amt_pks: set[str] = set()
+    for ev in rows:
+        row = parse_row(str(ev.get("content") or ""))
+        if _amount_fragment(row):
+            pk = pk_of(ev) or citation_of(ev)
+            if pk not in seen_amt_pks:
+                seen_amt_pks.add(pk)
+                amt_rows.append((ev, row))
+
     amount_item: DirectAnswerItem | None = None
+    if len(amt_rows) >= 2:
+        first_tbl = table_of(amt_rows[0][0])
+        same_tbl = [(ev, r) for ev, r in amt_rows if table_of(ev) == first_tbl]
+        if len(same_tbl) >= 2:
+            total_gross = Decimal("0")
+            total_fee = Decimal("0")
+            total_net = Decimal("0")
+            has_gross = False
+            has_net = False
+            pks: list[str] = []
+            cits: list[str] = []
+            eids: list[str] = []
+            for ev, r in same_tbl:
+                g = next((_as_decimal(v) for k, v in r.items() if "gross" in k.lower()), None)
+                f = next((_as_decimal(v) for k, v in r.items() if "fee" in k.lower() and "pct" not in k.lower()), None)
+                n = next((_as_decimal(v) for k, v in r.items() if "net" in k.lower()), None)
+                if g is not None:
+                    total_gross += g
+                    has_gross = True
+                if f is not None:
+                    total_fee += f
+                elif g is not None and n is not None:
+                    total_fee += g - n
+                if n is not None:
+                    total_net += n
+                    has_net = True
+                pks.append(pk_of(ev) or citation_of(ev))
+                cits.append(citation_of(ev))
+                if evidence_id_of(ev):
+                    eids.append(evidence_id_of(ev))
+            if has_gross and has_net and total_gross > 0:
+                pct = (total_fee / total_gross * Decimal("100")).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+                pct_str = str(pct).rstrip("0").rstrip(".")
+                val = (
+                    f"{format_inr(total_gross)} gross / {format_inr(total_fee)} fee ({pct_str}%) / "
+                    f"{format_inr(total_net)} net across {len(same_tbl)} records ({', '.join(pks)})"
+                )
+            elif has_net:
+                val = f"{format_inr(total_net)} net across {len(same_tbl)} records ({', '.join(pks)})"
+            else:
+                val = f"{format_inr(total_gross)} gross across {len(same_tbl)} records ({', '.join(pks)})"
+            amount_item = DirectAnswerItem(
+                label="Amount",
+                value=_truncate_words(val),
+                citations=list(dict.fromkeys(cits)),
+                evidence_ids=list(dict.fromkeys(eids)),
+            )
+
     approver_item: DirectAnswerItem | None = None
     approver_id = ""
     approver_name = ""

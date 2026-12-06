@@ -942,8 +942,6 @@ class InvestigationNodeSuite:
 
         started_at = float(state.get("started_at") or 0.0)
         for depth in range(1, 3):
-            if depth == 2 and primary_entities and pivoted_ids:
-                break
             if started_at > 0.0 and (time.monotonic() - started_at) >= cfg.max_wall_seconds:
                 break
             if primary_entities:
@@ -988,7 +986,7 @@ class InvestigationNodeSuite:
             if not new_pivots or tool_call_count >= cfg.max_tool_calls:
                 break
 
-            for tbl, col, entity_id, reason in new_pivots[:4]:
+            for tbl, col, entity_id, reason in new_pivots[:6]:
                 if tool_call_count >= cfg.max_tool_calls:
                     break
                 is_primary = reason == "primary_entity"

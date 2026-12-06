@@ -1171,3 +1171,65 @@ def test_list_sources_returns_empty_when_no_files_and_syncs_new_files(
             assert called == [Path("data/raw")]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_multi_payout_aggregation_approver_and_violating_sql_row() -> None:
+    from core.agents.investigation.answer_composer import compose_answer
+
+    evidence_by_id = {
+        "emp-1": {
+            "evidence_id": "emp-1",
+            "source_type": "SQL",
+            "citation": "[SQL: employees:EMP-801]",
+            "content": "emp_id=EMP-801, name=Priya Nair, email=priya.nair@example.test",
+        },
+        "pay-1": {
+            "evidence_id": "pay-1",
+            "source_type": "SQL",
+            "citation": "[SQL: payouts:PAY-701]",
+            "content": "payout_id=PAY-701, creator_id=CR-801, gross_inr=800000, fee_inr=80000, net_inr=720000, approved_by=EMP-801, paid_at=2026-11-17T14:30:00Z",
+        },
+        "pay-2": {
+            "evidence_id": "pay-2",
+            "source_type": "SQL",
+            "citation": "[SQL: payouts:PAY-702]",
+            "content": "payout_id=PAY-702, creator_id=CR-802, gross_inr=385000, fee_inr=38500, net_inr=346500, approved_by=EMP-801, paid_at=2026-11-17T14:45:00Z",
+        },
+        "pay-3": {
+            "evidence_id": "pay-3",
+            "source_type": "SQL",
+            "citation": "[SQL: payouts:PAY-703]",
+            "content": "payout_id=PAY-703, creator_id=CR-803, gross_inr=300000, fee_inr=30000, net_inr=270000, approved_by=EMP-801, paid_at=2026-11-17T15:00:00Z",
+        },
+        "cr-2": {
+            "evidence_id": "cr-2",
+            "source_type": "SQL",
+            "citation": "[SQL: creators:CR-802]",
+            "content": "creator_id=CR-802, handle=BetaStream, watch_hours_q3=8750, kyc_status=VERIFIED",
+        },
+        "doc-1": {
+            "evidence_id": "doc-1",
+            "source_type": "DOC",
+            "citation": "[DOC: Policy.pdf#p3]",
+            "content": "Audits confirm that watch_hours_q3 >= 10000 before payout release.",
+        },
+    }
+    da, _pc, _tl, _cov = compose_answer(
+        question="Who approved the payouts, how much left the company, and what controls failed?",
+        evidence_by_id=evidence_by_id,
+        primary_entities=["CR-802", "PAY-701", "PAY-702", "PAY-703", "EMP-801"],
+    )
+    amt_item = next(it for it in da.headline if it.label == "Amount")
+    assert "14,85,000" in amt_item.value
+    assert "13,36,500" in amt_item.value
+    assert "[SQL: payouts:PAY-701]" in amt_item.citations
+    assert "[SQL: payouts:PAY-702]" in amt_item.citations
+    assert "[SQL: payouts:PAY-703]" in amt_item.citations
+
+    app_item = next(it for it in da.headline if it.label == "Approval")
+    assert "Priya Nair (EMP-801)" in app_item.value
+    assert "PAY-702" not in app_item.value
+
+    viol_item = next(it for it in da.headline if it.label == "Policy / control violation")
+    assert "[SQL: creators:CR-802]" in viol_item.citations
+    assert "[SQL: employees:EMP-801]" not in viol_item.citations
