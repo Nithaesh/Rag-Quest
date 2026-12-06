@@ -535,7 +535,9 @@ body {
     transform: none !important;
     filter: none !important;
   }
-  .citation-chip::after {
+  .citation-chip::after,
+  .bottom-dock,
+  .bottom-dock * {
     transition: none !important;
   }
   ::view-transition-old(root),
