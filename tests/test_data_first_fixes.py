@@ -1113,3 +1113,40 @@ def test_universal_mode_router_and_wall_clock_budget() -> None:
     assert decision == "FINISH"
     assert exhausted is True
     assert "wall-clock" in reason
+
+
+def test_list_sources_returns_empty_when_no_files_and_syncs_new_files(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from apps.api.dependencies import get_tool_registry
+    from apps.api.main import app
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data" / "raw").mkdir(parents=True, exist_ok=True)
+
+    class _StubReg:
+        mode = "real"
+
+        async def aexecute(self, name: str, args: dict[str, Any]) -> Any:
+            return type("Res", (), {"data": {"sources": [{"source_id": "stale", "size_bytes": 10}]}})()
+
+    app.dependency_overrides[get_tool_registry] = lambda: _StubReg()
+    try:
+        with TestClient(app) as client:
+            resp = client.get("/api/sources")
+            assert resp.status_code == 200
+            assert resp.json() == []
+
+            (tmp_path / "data" / "raw" / "notes.pdf").write_bytes(b"%PDF-1.4 test")
+            called: list[Path] = []
+            monkeypatch.setattr(
+                "scripts.ingest_all.run_ingestion",
+                lambda *, raw_dir=None, **kw: called.append(raw_dir),
+            )
+            resp2 = client.get("/api/sources")
+            assert resp2.status_code == 200
+            assert called == [Path("data/raw")]
+    finally:
+        app.dependency_overrides.clear()

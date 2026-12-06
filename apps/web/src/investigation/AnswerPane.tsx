@@ -87,7 +87,7 @@ export function AnswerPane({
       </h1>
 
       {answerItems.length > 0 && (
-        <section aria-labelledby="direct-answer-heading" className="mb-8 glass-panel p-5 animate-enter">
+        <section aria-labelledby="direct-answer-heading" className="mb-8">
           <h2
             id="direct-answer-heading"
             className="text-base font-medium m-0 mb-3"

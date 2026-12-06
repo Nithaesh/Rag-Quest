@@ -25,12 +25,7 @@ export function Header() {
           letterSpacing: "-0.01em",
         }}
       >
-        <span
-          className="w-2.5 h-2.5 rounded-full idle-node-dot"
-          style={{ backgroundColor: "var(--sage-mint)", boxShadow: "0 0 12px var(--sage-mint)" }}
-          aria-hidden="true"
-        />
-        <span>TraceLens</span>
+        <span>MWI Investigator</span>
       </button>
 
       <div className="flex items-center gap-4">
@@ -43,7 +38,7 @@ export function Header() {
             color: "var(--sage-mint)",
           }}
         >
-          Universal RAG · 5 sources
+          Healthy · 5 sources
         </span>
 
         <button

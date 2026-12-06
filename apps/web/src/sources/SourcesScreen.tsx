@@ -16,6 +16,10 @@ export function SourcesScreen() {
 
   useEffect(() => {
     void loadSources();
+    const timer = window.setInterval(() => {
+      void loadSources();
+    }, 5000);
+    return () => window.clearInterval(timer);
   }, [loadSources]);
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
@@ -64,7 +68,7 @@ export function SourcesScreen() {
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
-        className="ui-card p-8 md:p-12 cursor-pointer transition-colors"
+        className="ui-card orbit-border spring-interactive p-8 md:p-12 cursor-pointer"
         style={{
           borderStyle: "dashed",
           borderColor: dragging ? "var(--sage-mint)" : "var(--hairline-strong)",
@@ -101,18 +105,24 @@ export function SourcesScreen() {
         </div>
       </div>
 
-      <section aria-labelledby="source-list-heading" className="mt-8 ui-card p-6">
-        <h2
-          id="source-list-heading"
-          className="text-base font-medium m-0 mb-3"
-          style={{ color: "var(--ink)" }}
-        >
-          Indexed sources
-        </h2>
+      <section aria-labelledby="source-list-heading" className="mt-8 ui-card p-6 kinetic-reveal">
+        <div className="flex items-center justify-between gap-3 mb-3">
+          <h2
+            id="source-list-heading"
+            className="text-base font-medium m-0"
+            style={{ color: "var(--ink)" }}
+          >
+            Indexed sources
+          </h2>
+          <span className="inline-flex items-center gap-1.5 text-xs" style={{ color: "var(--muted)" }}>
+            <span className="w-1.5 h-1.5 rounded-full idle-node-dot" style={{ backgroundColor: "var(--sage-mint)" }} aria-hidden="true" />
+            Auto-syncing
+          </span>
+        </div>
 
         {sources.length === 0 ? (
           <p className="m-0" style={{ color: "var(--muted)" }}>
-            No sources yet. Drop files here to start.
+            No files uploaded yet. Drop files above to start.
           </p>
         ) : (
           <ul className="list-none p-0 m-0">

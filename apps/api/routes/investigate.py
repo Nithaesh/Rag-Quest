@@ -710,11 +710,78 @@ async def get_evidence_item(
     return item
 
 
+_INGEST_SYNC_LOCK = asyncio.Lock()
+
+
+def _invalidate_runtime_caches() -> None:
+    try:
+        from core.structured.tools import resolve_entity, search_logs
+
+        if hasattr(resolve_entity, "_index_cache"):
+            resolve_entity._index_cache.clear()
+        if hasattr(search_logs, "_records_cache"):
+            search_logs._records_cache.clear()
+    except Exception:
+        pass
+    try:
+        from core.retrieval.dense import _QUERY_VEC_CACHE
+
+        _QUERY_VEC_CACHE.clear()
+    except Exception:
+        pass
+
+
+def _manifest_needs_sync(raw_dir: Path, manifest_path: Path) -> bool:
+    raw_files = [p for p in raw_dir.rglob("*") if p.is_file() and not p.name.startswith(".")]
+    if not raw_files:
+        return False
+    if not manifest_path.is_file():
+        return True
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        entries = data.get("files") if isinstance(data, dict) else None
+        if not isinstance(entries, dict):
+            entries = data if isinstance(data, dict) else {}
+    except Exception:
+        return True
+    known: dict[str, int] = {}
+    for k, v in entries.items():
+        if isinstance(v, dict):
+            rel = str(v.get("relative_path") or k).replace("\\", "/")
+            known[rel] = int(v.get("size_bytes") or 0)
+    for fpath in raw_files:
+        rel = fpath.relative_to(raw_dir).as_posix()
+        if rel not in known or known[rel] != fpath.stat().st_size:
+            return True
+    return False
+
+
 @router.get("/api/sources", tags=["sources"])
 async def list_sources(
     registry: ToolRegistry = Depends(get_tool_registry),  # noqa: B008
 ) -> list[dict[str, Any]]:
-    """List ingested sources using ``get_source_catalog`` via ``ToolRegistry``."""
+    """List ingested sources, syncing ``data/raw/`` and returning ``[]`` when empty."""
+    if registry.mode == "real":
+        raw_dir = Path("data/raw")
+        raw_files = (
+            [p for p in raw_dir.rglob("*") if p.is_file() and not p.name.startswith(".")]
+            if raw_dir.is_dir()
+            else []
+        )
+        if not raw_files:
+            return []
+        manifest_path = Path("data/store/manifest.json")
+        if _manifest_needs_sync(raw_dir, manifest_path):
+            async with _INGEST_SYNC_LOCK:
+                if _manifest_needs_sync(raw_dir, manifest_path):
+                    try:
+                        from scripts.ingest_all import run_ingestion
+
+                        await asyncio.to_thread(run_ingestion, raw_dir=raw_dir)
+                        _invalidate_runtime_caches()
+                    except Exception as exc:
+                        logger.warning("Auto-sync ingestion failed: %s", exc)
+
     result = await registry.aexecute("get_source_catalog", {})
     raw_sources = (result.data or {}).get("sources") or []
     items: list[dict[str, Any]] = []
@@ -753,7 +820,9 @@ async def upload_source_file(
         try:
             from scripts.ingest_all import run_ingestion
 
-            await asyncio.to_thread(run_ingestion, raw_dir=raw_dir)
+            async with _INGEST_SYNC_LOCK:
+                await asyncio.to_thread(run_ingestion, raw_dir=raw_dir)
+                _invalidate_runtime_caches()
         except Exception as exc:
             logger.error("Ingestion failed for uploaded file '%s': %s", filename, exc)
             raise HTTPException(

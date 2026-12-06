@@ -209,21 +209,7 @@ export function InvestigationScreen() {
     <main className="px-6 md:px-10 py-8 flex flex-col md:flex-row gap-8 md:gap-12">
       <TraceRail nodes={nodes} highlightedSource={highlightedSource} />
 
-      <div className="flex-1 min-w-0 animate-enter">
-        <div className="mb-4 flex flex-wrap items-center gap-2.5">
-          <span
-            className={`inline-flex items-center gap-2 px-3 py-1 text-xs glass-panel ${isStreaming ? "live-pulse-badge" : ""}`}
-            style={{ color: "var(--sage-mint)" }}
-          >
-            <span
-              className="w-1.5 h-1.5 rounded-full idle-node-dot"
-              style={{ backgroundColor: "var(--sage-mint)" }}
-              aria-hidden="true"
-            />
-            {mode === "ask" ? "Ask Mode · Fast RAG" : `Investigate Mode · Depth ${depth}`}
-            {isStreaming ? " · Tracing live..." : ""}
-          </span>
-        </div>
+      <div className="flex-1 min-w-0">
         {streamError && (
           <div
             role="alert"
