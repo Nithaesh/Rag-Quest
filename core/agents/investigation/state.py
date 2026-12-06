@@ -10,6 +10,7 @@ class InvestigationState(TypedDict, total=False):
 
     investigation_id: str
     question: str
+    started_at: float
     config: dict[str, Any]
     scope: dict[str, Any]
     schema_cards: list[dict[str, Any]]

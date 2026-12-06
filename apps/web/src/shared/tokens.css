@@ -305,6 +305,76 @@ body {
   animation: drawer-enter 400ms var(--ease-inout) forwards;
 }
 
+@keyframes fade-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ambient-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translate3d(12px, -10px, 0) scale(1.06);
+    opacity: 0.7;
+  }
+}
+
+@keyframes pulse-halo {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(169, 203, 176, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(169, 203, 176, 0);
+  }
+}
+
+.animate-enter {
+  animation: fade-slide-up 480ms var(--ease-out) both;
+}
+
+.animate-stagger-1 { animation-delay: 60ms; }
+.animate-stagger-2 { animation-delay: 140ms; }
+.animate-stagger-3 { animation-delay: 220ms; }
+.animate-stagger-4 { animation-delay: 300ms; }
+
+.ambient-hero-glow {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 9999px;
+  filter: blur(64px);
+  background: radial-gradient(circle, var(--sage-mint) 0%, transparent 70%);
+  animation: ambient-float 9s ease-in-out infinite;
+}
+
+.glass-panel {
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  transition: transform 240ms var(--ease-out), border-color 240ms var(--ease-out), box-shadow 240ms var(--ease-out);
+}
+
+.hover-lift {
+  transition: transform 220ms var(--ease-out), border-color 220ms var(--ease-out), background-color 220ms var(--ease-out);
+}
+
+.hover-lift:hover {
+  transform: translateY(-2px);
+  border-color: var(--hairline-strong) !important;
+}
+
+.live-pulse-badge {
+  animation: pulse-halo 2.2s ease-in-out infinite;
+}
+
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: 300ms;
@@ -315,7 +385,10 @@ body {
   .idle-node-dot,
   .thread-segment,
   .answer-arrival,
-  .evidence-drawer {
+  .evidence-drawer,
+  .animate-enter,
+  .ambient-hero-glow,
+  .live-pulse-badge {
     animation: none !important;
     stroke-dashoffset: 0 !important;
     transform: none !important;

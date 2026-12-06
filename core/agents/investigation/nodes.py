@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 from uuid import uuid4
@@ -467,6 +468,7 @@ class InvestigationNodeSuite:
                 }
         return {
             "investigation_id": inv_id,
+            "started_at": time.monotonic(),
             "config": cfg.model_dump(),
             "schema_cards": [],
             "source_catalog": [],
@@ -938,8 +940,11 @@ class InvestigationNodeSuite:
         reserved_primary_budget = max(4, int(cfg.max_tool_calls * 0.4))
         consecutive_empty = 0
 
+        started_at = float(state.get("started_at") or 0.0)
         for depth in range(1, 3):
             if depth == 2 and primary_entities and pivoted_ids:
+                break
+            if started_at > 0.0 and (time.monotonic() - started_at) >= cfg.max_wall_seconds:
                 break
             if primary_entities:
                 new_pivots = extract_scoped_pivots(

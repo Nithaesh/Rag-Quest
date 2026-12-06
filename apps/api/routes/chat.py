@@ -37,11 +37,20 @@ async def health_check(
     graph_ready = getattr(request.app.state, "qa_graph", None) is not None
     return HealthResponse(
         status="ok",
-        service="ragquest-api",
+        service="tracelens-api",
         version=settings.api_version,
         tool_mode=registry.mode,
         graph_ready=graph_ready,
     )
+
+
+@router.post("/api/classify-mode", tags=["chat"])
+async def classify_mode_endpoint(payload: ChatRequest) -> dict[str, str]:
+    """Automatically classify whether a query fits Ask (fast RAG) or Investigate (deep)."""
+    from core.agents.mode_router import classify_query_mode
+
+    mode, reason = classify_query_mode(payload.question)
+    return {"mode": mode, "reason": reason}
 
 
 @router.get("/api/health/readiness", tags=["health"])

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Literal
 
 from core.agents.investigation.config import InvestigationConfig
@@ -29,6 +30,14 @@ def evaluate_stopping_decision(
             "FINISH",
             "All configured LLM providers are unavailable.",
             False,
+        )
+
+    started_at = float(state.get("started_at") or 0.0)
+    if started_at > 0.0 and (time.monotonic() - started_at) >= cfg.max_wall_seconds:
+        return (
+            "FINISH",
+            f"Reached wall-clock time budget ({cfg.max_wall_seconds:.0f}s) for <2m completion.",
+            True,
         )
 
     if iteration_count >= cfg.max_iterations:

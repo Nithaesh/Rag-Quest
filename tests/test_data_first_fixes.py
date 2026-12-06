@@ -1076,3 +1076,40 @@ def test_phase3_full_scan_log_aggregation_and_sla_elapsed_excess(tmp_path: Path)
     assert "elapsed 5h35m, limit 2h, exceeded by 3h35m" in sla_item.value
     assert not any(it.label == "Request and reason" for it in da.headline)
     assert "per ;" not in f"{da}" and "()" not in f"{da}"
+
+
+def test_universal_mode_router_and_wall_clock_budget() -> None:
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from apps.api.main import app
+    from core.agents.investigation.config import InvestigationConfig
+    from core.agents.investigation.routing import evaluate_stopping_decision
+    from core.agents.mode_router import classify_query_mode
+
+    mode_ask, _ = classify_query_mode("Explain the transformer attention mechanism from the uploaded PDF.")
+    assert mode_ask == "ask"
+    mode_sum, _ = classify_query_mode("Summarize the key takeaways in this document.")
+    assert mode_sum == "ask"
+    mode_inv, _ = classify_query_mode("Investigate why the payout violated policy and show the timeline.")
+    assert mode_inv == "investigate"
+
+    with TestClient(app) as client:
+        resp = client.post("/api/classify-mode", json={"question": "Explain chapter 2 from the PDF"})
+        assert resp.status_code == 200
+        assert resp.json()["mode"] == "ask"
+
+    cfg = InvestigationConfig(max_iterations=7, max_wall_seconds=15.0)
+    decision, reason, exhausted = evaluate_stopping_decision(
+        {
+            "config": cfg.model_dump(),
+            "started_at": time.monotonic() - 20.0,
+            "iteration_count": 2,
+            "tool_call_count": 5,
+        },
+        has_available_tools=True,
+    )
+    assert decision == "FINISH"
+    assert exhausted is True
+    assert "wall-clock" in reason

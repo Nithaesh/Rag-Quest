@@ -19,46 +19,67 @@ const LIVE_THREAD_STEPS: {
 }[] = [
   {
     sourceType: "DOC",
-    label: "Documents",
-    citation: "Q3_Board_Review.pdf#p4",
-    excerpt: "Board memo notes ₹18L cloud variance; zero duplicate rebates.",
+    label: "Documents & PDFs",
+    citation: "Architecture_Spec.pdf#p4",
+    excerpt: "Explains key concepts, policies, and thresholds with page-level citations.",
   },
   {
     sourceType: "SQL",
-    label: "SQL Ledger",
-    citation: "q3_ledger:MWI-882",
-    excerpt: "₹21.4L egress + ₹3.6L overage = ₹25.0L total Q3 variance.",
+    label: "Structured Tables",
+    citation: "ledger:REC-104",
+    excerpt: "Verifies exact quantities, totals, dates, and foreign-key relationships.",
   },
   {
     sourceType: "LOG",
-    label: "Audit Logs",
-    citation: "cloud_acl_audit.json:14",
-    excerpt: "Rule #44 redirected ap-south traffic to eu-west-fallback.",
+    label: "Audit & System Logs",
+    citation: "audit_events.json:412",
+    excerpt: "Traces exact-line timestamps, IPs, and configuration changes.",
   },
   {
     sourceType: "EMAIL",
-    label: "Email",
-    citation: "msg-4410",
-    excerpt: "Finance requested ₹6L SLA credit; vendor review pending.",
+    label: "Email Threads",
+    citation: "EM-0012",
+    excerpt: "Resolves sender, recipient, and stated rationale across threads.",
   },
   {
     sourceType: "SLACK",
-    label: "Slack",
-    citation: "infra-ops-991",
-    excerpt: "@priya.nair confirmed 19h fallback window before rollback.",
+    label: "Team Messages",
+    citation: "SL-0084",
+    excerpt: "Corroborates decisions and incident timelines across channels.",
   },
 ];
 
 const STARTER_QUESTIONS = [
-  "Why did Media Wave Interactive lose ₹25 lakh in Q3?",
-  "Which ACL rule caused the August 14 egress spike?",
-  "Are there contradicting numbers in the Q3 board memo?",
+  "Explain the main architecture and key takeaways from the uploaded PDF.",
+  "Summarize all policy thresholds and compliance requirements across the documents.",
+  "Investigate any policy violations, anomalies, or discrepancies across records and logs.",
 ];
+
+type ModePreference = "auto" | "ask" | "investigate";
+
+function detectQueryMode(q: string): "ask" | "investigate" {
+  const text = q.trim();
+  if (!text) return "ask";
+  const invSignal =
+    /\b(?:root\s+cause|forensic|audit|investigat|anomal|fraud|tamper|covert|violat|contradict|discrepanc|mismatch|unauthorized|bypass|despite|breach|incident|timeline|reconcil|who\s+approved|who\s+authorized|sla|exceeded)\b/i.test(
+      text,
+    ) || /\b[A-Z]{2,6}-\d{2,}(?:-\d{2,})?\b/.test(text);
+  const askSignal =
+    /^\s*(?:explain|summarize|summarise|describe|define|outline|list|walk\s+me\s+through|what\s+is|what\s+are|how\s+does|tell\s+me\s+about)\b/i.test(
+      text,
+    ) || /\b(?:from\s+the\s+pdf|in\s+the\s+(?:pdf|document|doc|paper|manual)|overview|key\s+takeaways)\b/i.test(text);
+
+  if (invSignal && !askSignal) return "investigate";
+  if (askSignal && !/\b(?:violat|contradict|fraud|anomal|breach|root\s+cause)\b/i.test(text)) return "ask";
+  if (invSignal) return "investigate";
+  if (text.split(/\s+/).length <= 10 && text.includes("?")) return "ask";
+  return "investigate";
+}
 
 export function AskScreen() {
   const navigate = useNavigate();
   const [question, setQuestion] = useState("");
-  const [investigateMode, setInvestigateMode] = useState(true);
+  const [modePreference, setModePreference] = useState<ModePreference>("auto");
   const [depth, setDepth] = useState(3);
   const [selectedSources, setSelectedSources] = useState<SourceType[]>([
     "DOC",
@@ -69,12 +90,16 @@ export function AskScreen() {
   ]);
   const [activePreviewIdx, setActivePreviewIdx] = useState(0);
 
+  const detectedMode = detectQueryMode(question);
+  const effectiveMode: "ask" | "investigate" =
+    modePreference === "auto" ? detectedMode : modePreference;
+
   useEffect(() => {
     const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (prefersReduced) return;
     const timer = window.setInterval(() => {
       setActivePreviewIdx((prev) => (prev + 1) % LIVE_THREAD_STEPS.length);
-    }, 2600);
+    }, 2400);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -89,12 +114,12 @@ export function AskScreen() {
   };
 
   const launchInvestigation = (queryText: string) => {
-    const mode = investigateMode ? "investigate" : "ask";
+    const chosenMode = modePreference === "auto" ? detectQueryMode(queryText) : modePreference;
     const currentParams = new URLSearchParams(window.location.search);
     const mockSuffix = currentParams.get("mock") === "1" ? "&mock=1" : "";
     withViewTransition(() =>
       navigate(
-        `/investigate?q=${encodeURIComponent(queryText)}&mode=${mode}&depth=${depth}${mockSuffix}`,
+        `/investigate?q=${encodeURIComponent(queryText)}&mode=${chosenMode}&depth=${depth}${mockSuffix}`,
       ),
     );
   };
@@ -102,46 +127,60 @@ export function AskScreen() {
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     const targetQuery =
-      question.trim() || "Why did Media Wave Interactive lose ₹25 lakh in Q3?";
+      question.trim() || STARTER_QUESTIONS[0];
     launchInvestigation(targetQuery);
   };
 
+  const cycleMode = () => {
+    setModePreference((prev) =>
+      prev === "auto" ? "ask" : prev === "ask" ? "investigate" : "auto",
+    );
+  };
+
   return (
-    <main className="px-6 md:px-14 pt-8 md:pt-12 pb-32 mx-auto w-full max-w-[1220px]">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-start">
+    <main className="relative overflow-hidden px-6 md:px-14 pt-8 md:pt-12 pb-32 mx-auto w-full max-w-[1220px]">
+      <div
+        className="ambient-hero-glow w-72 h-72 -top-16 -left-12 opacity-40"
+        aria-hidden="true"
+      />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-start relative">
         {/* Left column: Headline, single input bar, light inline filters, 3 quick prompts */}
-        <div className="lg:col-span-7 pt-2 md:pt-4">
+        <div className="lg:col-span-7 pt-2 md:pt-4 animate-enter">
+          <div className="inline-flex items-center gap-2 px-3 py-1 mb-5 text-xs glass-panel live-pulse-badge" style={{ color: "var(--sage-mint)" }}>
+            <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "var(--sage-mint)" }} aria-hidden="true" />
+            <span>Universal RAG · Smart Auto-Routing</span>
+          </div>
           <h1
-            className="font-display m-0 mb-10 md:mb-12"
+            className="font-display m-0 mb-8 md:mb-10"
             style={{
-              fontSize: "clamp(2.75rem, 5.5vw, 4.75rem)",
+              fontSize: "clamp(2.5rem, 5.2vw, 4.5rem)",
               color: "var(--ink)",
-              maxWidth: "13ch",
+              maxWidth: "14ch",
             }}
           >
-            What do you want to find out?
+            Ask any document. Trace every fact.
           </h1>
 
-          <form onSubmit={handleSubmit} className="space-y-4 max-w-[640px] mb-8">
+          <form onSubmit={handleSubmit} className="space-y-4 max-w-[640px] mb-8 animate-enter animate-stagger-1">
             <div className="pill-input flex flex-col sm:flex-row items-stretch sm:items-center gap-2 px-4 py-2">
               <label htmlFor="ask-input" className="sr-only">
-                Ask a question, or describe a problem to investigate
+                Ask a question about your PDFs or describe an investigation
               </label>
               <input
                 id="ask-input"
                 type="text"
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
-                placeholder="Ask a question, or describe a problem to investigate"
+                placeholder="Explain a PDF concept, or investigate anomalies across sources..."
                 className="flex-1 bg-transparent border-0 px-2 py-2 text-base min-h-[44px]"
                 style={{ color: "var(--ink)" }}
               />
-              <button type="submit" className="btn-tertiary-pill shrink-0">
-                {investigateMode ? "Investigate" : "Ask"}
+              <button type="submit" className="btn-tertiary-pill shrink-0 hover-lift">
+                {effectiveMode === "investigate" ? "Investigate" : "Ask"}
               </button>
             </div>
 
-            {/* Clean single-row options: Mode + Sources + Depth */}
+            {/* Clean single-row options: Sources + Auto/Ask/Investigate + Depth */}
             <div className="flex flex-wrap items-center justify-between gap-4 px-1">
               <div className="flex flex-wrap items-center gap-3">
                 {ALL_SOURCES.map((src) => {
@@ -169,32 +208,37 @@ export function AskScreen() {
                 })}
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setInvestigateMode((v) => !v)}
-                  className="px-3 py-1 text-xs cursor-pointer"
+                  onClick={cycleMode}
+                  className="px-3 py-1 text-xs cursor-pointer hover-lift"
                   style={{
                     backgroundColor: "var(--surface)",
                     border: "1px solid var(--hairline)",
                     borderRadius: "var(--radius-pill)",
                     color: "var(--ink)",
                   }}
+                  title="Click to cycle: Auto (Smart) -> Ask (Fast RAG) -> Investigate (Deep)"
                 >
-                  Mode: {investigateMode ? "Investigate" : "Quick Ask"}
+                  {modePreference === "auto"
+                    ? `Auto → ${detectedMode === "investigate" ? "Investigate" : "Ask"}`
+                    : modePreference === "investigate"
+                      ? "Mode: Investigate"
+                      : "Mode: Ask (RAG)"}
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setDepth((d) => (d >= 7 ? 1 : d + 1))}
-                  className="px-3 py-1 text-xs cursor-pointer"
+                  className="px-3 py-1 text-xs cursor-pointer hover-lift"
                   style={{
                     backgroundColor: "var(--surface)",
                     border: "1px solid var(--hairline)",
                     borderRadius: "var(--radius-pill)",
                     color: "var(--muted)",
                   }}
-                  title="Click to cycle investigation depth (1–7)"
+                  title="Click to cycle investigation depth (1–7, hard-capped <2m)"
                 >
                   Depth: {depth}
                 </button>
@@ -203,7 +247,7 @@ export function AskScreen() {
           </form>
 
           {/* Subtle quick-start prompts */}
-          <div className="max-w-[640px] pt-2">
+          <div className="max-w-[640px] pt-2 animate-enter animate-stagger-2">
             <div className="text-xs mb-3" style={{ color: "var(--muted)" }}>
               Try an example
             </div>
@@ -213,7 +257,7 @@ export function AskScreen() {
                   key={q}
                   type="button"
                   onClick={() => launchInvestigation(q)}
-                  className="text-left px-4 py-2.5 text-sm flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                  className="hover-lift text-left px-4 py-2.5 text-sm flex items-center justify-between gap-3 cursor-pointer"
                   style={{
                     backgroundColor: "transparent",
                     border: "1px solid var(--hairline)",
@@ -232,8 +276,8 @@ export function AskScreen() {
         </div>
 
         {/* Right column: One calm, breathing Evidence Thread card */}
-        <aside className="lg:col-span-5" aria-label="Live evidence thread preview">
-          <div className="ui-card p-6 md:p-7">
+        <aside className="lg:col-span-5 animate-enter animate-stagger-3" aria-label="Live evidence thread preview">
+          <div className="glass-panel p-6 md:p-7">
             <div className="flex items-center justify-between mb-6">
               <span className="text-sm font-medium" style={{ color: "var(--ink)" }}>
                 How answers are traced

@@ -15,6 +15,7 @@ class InvestigationConfig(BaseModel):
     max_hypotheses: int = Field(default=5, ge=1, le=10)
     max_evidence_items: int = Field(default=80, ge=1, le=200)
     max_tools_per_iteration: int = Field(default=6, ge=1, le=12)
+    max_wall_seconds: float = Field(default=95.0, ge=15.0, le=115.0)
 
 
 def load_investigation_config() -> InvestigationConfig:
