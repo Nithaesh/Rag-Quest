@@ -1148,5 +1148,26 @@ def test_list_sources_returns_empty_when_no_files_and_syncs_new_files(
             resp2 = client.get("/api/sources")
             assert resp2.status_code == 200
             assert called == [Path("data/raw")]
+
+            # Once manifest.json matches the file in data/raw/, polling should NOT re-ingest
+            import json as _json
+
+            (tmp_path / "data" / "store").mkdir(parents=True, exist_ok=True)
+            (tmp_path / "data" / "store" / "manifest.json").write_text(
+                _json.dumps(
+                    {
+                        "entries": {
+                            "notes.pdf": {
+                                "relative_path": "notes.pdf",
+                                "size_bytes": len(b"%PDF-1.4 test"),
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            resp3 = client.get("/api/sources")
+            assert resp3.status_code == 200
+            assert called == [Path("data/raw")]
     finally:
         app.dependency_overrides.clear()

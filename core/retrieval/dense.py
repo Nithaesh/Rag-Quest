@@ -28,6 +28,18 @@ _QDRANT_LOCKED_UNTIL: dict[str, float] = {}
 _QUERY_VEC_CACHE: dict[str, list[float]] = {}
 
 
+def close_cached_qdrant_clients() -> None:
+    """Close any cached embedded Qdrant clients so ingestion can acquire the store lock."""
+    with _QDRANT_LOCK:
+        for client in _QDRANT_CLIENTS.values():
+            try:
+                client.close()
+            except Exception:
+                pass
+        _QDRANT_CLIENTS.clear()
+        _QDRANT_LOCKED_UNTIL.clear()
+
+
 def _match_condition(key: str, values: tuple[str, ...]) -> models.FieldCondition:
     if len(values) == 1:
         return models.FieldCondition(key=key, match=models.MatchValue(value=values[0]))

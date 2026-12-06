@@ -724,8 +724,9 @@ def _invalidate_runtime_caches() -> None:
     except Exception:
         pass
     try:
-        from core.retrieval.dense import _QUERY_VEC_CACHE
+        from core.retrieval.dense import _QUERY_VEC_CACHE, close_cached_qdrant_clients
 
+        close_cached_qdrant_clients()
         _QUERY_VEC_CACHE.clear()
     except Exception:
         pass
@@ -739,9 +740,11 @@ def _manifest_needs_sync(raw_dir: Path, manifest_path: Path) -> bool:
         return True
     try:
         data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        entries = data.get("files") if isinstance(data, dict) else None
+        entries = data.get("entries") if isinstance(data, dict) and "entries" in data else (
+            data.get("files") if isinstance(data, dict) and "files" in data else data
+        )
         if not isinstance(entries, dict):
-            entries = data if isinstance(data, dict) else {}
+            entries = {}
     except Exception:
         return True
     known: dict[str, int] = {}
@@ -777,6 +780,7 @@ async def list_sources(
                     try:
                         from scripts.ingest_all import run_ingestion
 
+                        _invalidate_runtime_caches()
                         await asyncio.to_thread(run_ingestion, raw_dir=raw_dir)
                         _invalidate_runtime_caches()
                     except Exception as exc:
@@ -821,6 +825,7 @@ async def upload_source_file(
             from scripts.ingest_all import run_ingestion
 
             async with _INGEST_SYNC_LOCK:
+                _invalidate_runtime_caches()
                 await asyncio.to_thread(run_ingestion, raw_dir=raw_dir)
                 _invalidate_runtime_caches()
         except Exception as exc:
