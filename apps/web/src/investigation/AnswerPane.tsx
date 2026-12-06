@@ -75,7 +75,7 @@ export function AnswerPane({
       : report.direct_answer?.items) ?? [];
 
   return (
-    <article className="flex-1 min-w-0 max-w-[72ch]">
+    <article className="flex-1 min-w-0 max-w-[72ch] kinetic-reveal">
       <h1
         className="font-display m-0 mb-6"
         style={{
@@ -87,7 +87,7 @@ export function AnswerPane({
       </h1>
 
       {answerItems.length > 0 && (
-        <section aria-labelledby="direct-answer-heading" className="mb-8">
+        <section aria-labelledby="direct-answer-heading" className="mb-8 ui-card p-6">
           <h2
             id="direct-answer-heading"
             className="text-base font-medium m-0 mb-3"

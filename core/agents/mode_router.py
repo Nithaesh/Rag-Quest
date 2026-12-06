@@ -37,8 +37,4 @@ def classify_query_mode(question: str) -> tuple[QueryMode, str]:
 
     if inv_hits and not (ask_hits and len(inv_hits) == 1 and inv_hits[0] == "structured entity identifier"):
         return "investigate", f"Detected {inv_hits[0]}"
-    if ask_hits:
-        return "ask", "Explanatory / document-Q&A phrasing"
-    if len(q.split()) <= 10 and "?" in q:
-        return "ask", "Concise factual/explanatory question"
-    return "investigate", "Complex multi-part query"
+    return "ask", "Direct Q&A / document explanation query"

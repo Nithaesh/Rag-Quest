@@ -57,6 +57,9 @@ function VerdictTag({ verdict }: { verdict: Hypothesis["verdict"] }) {
 }
 
 export function HypothesisList({ hypotheses }: HypothesisListProps) {
+  if (hypotheses.length === 0) {
+    return null;
+  }
   const resolvedCount = hypotheses.filter(
     (h) => h.verdict === "supported" || h.verdict === "refuted",
   ).length;

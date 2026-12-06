@@ -245,9 +245,6 @@ class QANodeSuite:
             with llm_node_context("qa:synthesize_answer"):
                 response = await llm.ainvoke(prompt)
                 draft_text = response.text.strip()
-                from core.agents.investigation.citations import normalize_citations
-
-                draft_text, _ = normalize_citations(draft_text, evidence)
         except LLMError as exc:
             logger.error("Answer synthesis LLM call failed: %s", exc)
             return {

@@ -92,10 +92,7 @@ function detectQueryModeLocal(q: string): { mode: "ask" | "investigate"; reason:
   if (invSignal) {
     return { mode: "investigate", reason: "Cross-source verification required" };
   }
-  if (text.split(/\s+/).length <= 10 && text.includes("?")) {
-    return { mode: "ask", reason: "Concise Q&A query" };
-  }
-  return { mode: "investigate", reason: "Complex multi-part query" };
+  return { mode: "ask", reason: "Direct Q&A / document explanation query" };
 }
 
 export function AskScreen() {
