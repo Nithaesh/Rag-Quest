@@ -1,8 +1,13 @@
 import { useNavigate } from "react-router";
 import { IconGear } from "./Icons";
+import { NotificationBell } from "./NotificationBell";
 import { THEME_LABELS, useTheme, withViewTransition } from "./theme";
 
-export function Header() {
+interface HeaderProps {
+  onOpenHistory?: () => void;
+}
+
+export function Header({ onOpenHistory }: HeaderProps) {
   const navigate = useNavigate();
   const [theme, toggleTheme] = useTheme();
 
@@ -40,9 +45,9 @@ export function Header() {
         <span>Clarion</span>
       </button>
 
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-2 sm:gap-3">
         <span
-          className="hidden sm:inline-flex items-center gap-2 px-3 py-1 text-xs"
+          className="hidden md:inline-flex items-center gap-2 px-3 py-1 text-xs"
           style={{
             backgroundColor: "var(--surface)",
             border: "1px solid var(--hairline)",
@@ -53,6 +58,26 @@ export function Header() {
           <span className="w-1.5 h-1.5 rounded-full idle-node-dot" style={{ backgroundColor: "var(--sage-mint)" }} aria-hidden="true" />
           Multi-source engine ready
         </span>
+
+        {onOpenHistory && (
+          <button
+            type="button"
+            onClick={onOpenHistory}
+            aria-label="Open run history and command palette (Ctrl+K)"
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 cursor-pointer min-h-[40px] text-xs"
+            style={{
+              backgroundColor: "var(--surface)",
+              border: "1px solid var(--hairline)",
+              borderRadius: "var(--radius-pill)",
+              color: "var(--muted)",
+            }}
+          >
+            <span>History</span>
+            <kbd className="font-citation text-[10px]">⌘K</kbd>
+          </button>
+        )}
+
+        <NotificationBell />
 
         <button
           type="button"

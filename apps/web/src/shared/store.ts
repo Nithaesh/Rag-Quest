@@ -26,7 +26,7 @@ interface InvestigatorStore {
   runStatus: RunStatus;
   failureGaps: string[];
 
-  loadSources: () => Promise<void>;
+  loadSources: (force?: boolean) => Promise<void>;
   addFiles: (files: FileList | File[]) => Promise<void>;
   setRunId: (runId: string | null) => void;
   setTraceEvents: (events: TraceEvent[]) => void;
@@ -52,8 +52,8 @@ export const useInvestigatorStore = create<InvestigatorStore>((set, get) => ({
   runStatus: "idle",
   failureGaps: [],
 
-  loadSources: async () => {
-    if (get().sourcesLoaded) return;
+  loadSources: async (force = false) => {
+    if (!force && get().sourcesLoaded) return;
     try {
       const items = await getSources();
       set({ sources: items, sourcesLoaded: true });

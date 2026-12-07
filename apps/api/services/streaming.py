@@ -28,10 +28,13 @@ _QA_NODE_NAMES = {
 }
 
 
-def format_sse_event(event: str, data: dict[str, Any]) -> str:
-    """Format a standards-compliant SSE frame with event name and JSON payload."""
+def format_sse_event(
+    event: str, data: dict[str, Any], *, event_id: int | str | None = None
+) -> str:
+    """Format a standards-compliant SSE frame with optional id, event name, and JSON payload."""
     payload = json.dumps(data, ensure_ascii=False, default=str)
-    return f"event: {event}\ndata: {payload}\n\n"
+    prefix = f"id: {event_id}\n" if event_id is not None else ""
+    return f"{prefix}event: {event}\ndata: {payload}\n\n"
 
 
 def build_chat_response(

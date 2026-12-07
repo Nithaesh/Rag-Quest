@@ -1,0 +1,13 @@
+.git
+.venv
+node_modules
+.llm_cache
+__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+apps/web/node_modules
+apps/web/dist
+data/store
+.env
+RagQuest_backup_*

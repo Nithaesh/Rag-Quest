@@ -17,11 +17,16 @@ from langgraph.errors import GraphRecursionError
 from pydantic import BaseModel, Field
 
 from apps.api.dependencies import (
+    ApiSettings,
+    get_api_settings,
     get_evidence_cache,
     get_investigation_graph,
     get_investigations_store,
+    get_persistent_run_store,
+    get_rate_limiter,
     get_tool_registry,
 )
+from apps.api.services.security import sanitize_upload_filename
 from apps.api.services.streaming import format_sse_event
 from core.agents.investigation.config import (
     InvestigationConfig,
@@ -58,6 +63,14 @@ class InvestigateRequest(BaseModel):
 
     question: str = Field(..., min_length=1, max_length=2000)
     depth: int = Field(default=3, ge=1, le=7)
+
+
+class FeedbackRequest(BaseModel):
+    """Request payload for ``POST /api/feedback``."""
+
+    run_id: str = Field(..., min_length=1, max_length=128)
+    rating: str = Field(..., pattern="^(helpful|wrong_fact)$")
+    note: str = Field(default="", max_length=1000)
 
 
 def _map_hypothesis_for_frontend(
@@ -343,42 +356,52 @@ def _map_report_for_frontend(raw_report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-@router.post("/api/investigate", tags=["investigate"])
-async def start_investigation(
-    payload: InvestigateRequest,
-    store: dict[str, dict[str, Any]] = Depends(get_investigations_store),  # noqa: B008
-) -> dict[str, str]:
-    """Create a new investigation run ID for subsequent SSE streaming."""
-    run_id = f"run-{uuid4().hex[:12]}"
-    store[run_id] = {
-        "run_id": run_id,
-        "question": payload.question.strip(),
-        "depth": payload.depth,
-        "status": "accepted",
-        "report": None,
-        "error": None,
-    }
-    return {"run_id": run_id, "status": "accepted"}
+def _emit_run_event(
+    run_entry: dict[str, Any], event_name: str, data: dict[str, Any]
+) -> None:
+    events: list[tuple[int, str, dict[str, Any]]] = run_entry.setdefault("events", [])
+    event_id = len(events) + 1
+    events.append((event_id, event_name, data))
+    for q in list(run_entry.get("subscribers") or []):
+        q.put_nowait((event_id, event_name, data))
 
 
-@router.get("/api/investigate/{run_id}/stream", tags=["investigate"])
-async def stream_investigation_run(
+async def _execute_investigation_background(
+    *,
     run_id: str,
-    request: Request,
-    investigation_graph: Any = Depends(get_investigation_graph),  # noqa: B008
-    store: dict[str, dict[str, Any]] = Depends(get_investigations_store),  # noqa: B008
-    evidence_cache: dict[str, dict[str, Any]] = Depends(get_evidence_cache),  # noqa: B008
-) -> StreamingResponse:
-    """Stream investigation progress via SSE (`status`, `trace`, `final`, `error` events)."""
-    run_entry = store.get(run_id)
-    if run_entry is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Investigation run '{run_id}' not found.",
-        )
+    run_entry: dict[str, Any],
+    investigation_graph: Any,
+    evidence_cache: dict[str, dict[str, Any]],
+    run_store: Any,
+    semaphore: asyncio.Semaphore | None,
+) -> None:
+    from core.llm.audit import _CURRENT_TRACKER, LLMAuditTracker
 
     cfg = InvestigationConfig(max_iterations=int(run_entry.get("depth", 3))).model_dump()
     recursion_limit = investigation_recursion_limit(int(run_entry.get("depth", 3)))
+
+    def _persist(status_val: str) -> None:
+        if run_store is None:
+            return
+        try:
+            run_store.upsert_run(
+                run_id=run_id,
+                kind="investigation",
+                question=str(run_entry.get("question") or ""),
+                depth=int(run_entry.get("depth", 3)),
+                status=status_val,
+                stage=str(run_entry.get("stage") or status_val),
+                started_at=run_entry.get("started_at"),
+                finished_at=run_entry.get("finished_at"),
+                degraded=bool(run_entry.get("degraded", False)),
+                error_detail=run_entry.get("error"),
+                sources_touched=list(run_entry.get("sources_touched") or []),
+                trace_events=list(run_entry.get("trace_events") or []),
+                report=run_entry.get("report"),
+                debug_trace=run_entry.get("debug_trace"),
+            )
+        except Exception as exc:
+            logger.warning("Failed to persist run %s: %s", run_id, exc)
 
     def _mark_failed(
         detail: str,
@@ -425,17 +448,22 @@ async def stream_investigation_run(
                 evidence_cache[eid] = ev
         run_entry["report"] = mapped
         run_entry["status"] = "failed"
+        run_entry["stage"] = "failed"
+        run_entry["finished_at"] = datetime.now(UTC).isoformat()
         run_entry["error"] = mapped.get("status_detail") or error
+        _persist("failed")
         return mapped
 
-    def _status_event(status_value: str, detail: str = "") -> str:
-        return format_sse_event(
+    def _emit_status(status_value: str, detail: str = "") -> None:
+        _emit_run_event(
+            run_entry,
             "status",
             {"run_id": run_id, "status": status_value, "detail": detail},
         )
 
-    def _error_event(mapped: dict[str, Any], fallback: str) -> str:
-        return format_sse_event(
+    def _emit_error(mapped: dict[str, Any], fallback: str) -> None:
+        _emit_run_event(
+            run_entry,
             "error",
             {
                 "run_id": run_id,
@@ -447,14 +475,15 @@ async def stream_investigation_run(
             },
         )
 
-    async def _generator():
-        from core.llm.audit import _CURRENT_TRACKER, LLMAuditTracker
-
+    async def _run_body() -> None:
         final_state: dict[str, Any] = {}
         audit_token = _CURRENT_TRACKER.set(LLMAuditTracker())
         run_entry["status"] = "running"
+        run_entry["stage"] = "understand_question"
         run_entry["error"] = None
-        yield _status_event("running")
+        _emit_status("running")
+        _persist("running")
+
         stream_iter = investigation_graph.astream_events(
             {
                 "investigation_id": run_id,
@@ -466,8 +495,8 @@ async def stream_investigation_run(
         )
         try:
             async for event in stream_iter:
-                if await request.is_disconnected():
-                    return
+                if run_entry.get("cancelled"):
+                    raise asyncio.CancelledError()
 
                 kind = event.get("event")
                 name = str(event.get("name", ""))
@@ -475,17 +504,17 @@ async def stream_investigation_run(
                 ts = datetime.now(UTC).isoformat()
 
                 if kind == "on_chain_start" and name in _INVESTIGATION_NODES:
+                    run_entry["stage"] = name
                     ev_kind = "plan" if name == "plan_investigation" else "thought"
-                    yield format_sse_event(
-                        "trace",
-                        {
-                            "run_id": run_id,
-                            "step": name,
-                            "kind": ev_kind,
-                            "payload": {"node": name},
-                            "ts": ts,
-                        },
-                    )
+                    trace_ev = {
+                        "run_id": run_id,
+                        "step": name,
+                        "kind": ev_kind,
+                        "payload": {"node": name},
+                        "ts": ts,
+                    }
+                    run_entry.setdefault("trace_events", []).append(trace_ev)
+                    _emit_run_event(run_entry, "trace", trace_ev)
                 elif kind == "on_chain_end" and name in _INVESTIGATION_NODES:
                     output = data.get("output")
                     if isinstance(output, dict):
@@ -493,34 +522,36 @@ async def stream_investigation_run(
                         if name == "plan_investigation":
                             plan = output.get("current_plan") or {}
                             for call in plan.get("tool_calls") or []:
-                                yield format_sse_event(
-                                    "trace",
-                                    {
-                                        "run_id": run_id,
-                                        "step": f"{call.get('tool_name')}",
-                                        "kind": "tool_call",
-                                        "payload": {
-                                            "tool": call.get("tool_name"),
-                                            "query": json.dumps(call.get("arguments") or {}),
-                                        },
-                                        "ts": ts,
+                                trace_ev = {
+                                    "run_id": run_id,
+                                    "step": f"{call.get('tool_name')}",
+                                    "kind": "tool_call",
+                                    "payload": {
+                                        "tool": call.get("tool_name"),
+                                        "query": json.dumps(call.get("arguments") or {}),
                                     },
-                                )
+                                    "ts": ts,
+                                }
+                                run_entry.setdefault("trace_events", []).append(trace_ev)
+                                _emit_run_event(run_entry, "trace", trace_ev)
                         elif name == "execute_investigation_tools":
                             for tr in output.get("tool_results") or []:
-                                yield format_sse_event(
-                                    "trace",
-                                    {
-                                        "run_id": run_id,
-                                        "step": str(tr.get("tool_name", "")),
-                                        "kind": "tool_result",
-                                        "payload": {
-                                            "tool": tr.get("tool_name"),
-                                            "evidence_ids": tr.get("evidence_ids") or [],
-                                        },
-                                        "ts": ts,
+                                tool_name = str(tr.get("tool_name", ""))
+                                for eid in tr.get("evidence_ids") or []:
+                                    if eid not in run_entry["sources_touched"]:
+                                        run_entry["sources_touched"].append(str(eid))
+                                trace_ev = {
+                                    "run_id": run_id,
+                                    "step": tool_name,
+                                    "kind": "tool_result",
+                                    "payload": {
+                                        "tool": tool_name,
+                                        "evidence_ids": tr.get("evidence_ids") or [],
                                     },
-                                )
+                                    "ts": ts,
+                                }
+                                run_entry.setdefault("trace_events", []).append(trace_ev)
+                                _emit_run_event(run_entry, "trace", trace_ev)
                 elif kind == "on_chain_end" and name == "LangGraph":
                     output = data.get("output")
                     if isinstance(output, dict):
@@ -533,19 +564,21 @@ async def stream_investigation_run(
                     detail,
                     detail,
                     evidence_gaps=list(final_state.get("evidence_gaps") or []),
-                    unresolved_questions=list(
-                        final_state.get("unresolved_questions") or []
-                    ),
+                    unresolved_questions=list(final_state.get("unresolved_questions") or []),
                     errors=[detail],
                 )
-                yield _status_event("failed", detail)
-                yield _error_event(mapped, detail)
+                _emit_status("failed", detail)
+                _emit_error(mapped, detail)
                 return
 
             run_entry["debug_trace"] = (
                 raw_report.get("debug_trace") or final_state.get("debug_trace") or {}
             )
             mapped_report = _map_report_for_frontend(raw_report)
+            run_entry["degraded"] = bool(
+                mapped_report.get("degraded_local_model")
+                or (mapped_report.get("diagnostics") or {}).get("degraded")
+            )
             if str(mapped_report.get("status")) == "failed":
                 detail = str(
                     mapped_report.get("status_detail")
@@ -556,14 +589,12 @@ async def stream_investigation_run(
                     detail,
                     raw_report=raw_report,
                     evidence_gaps=list(final_state.get("evidence_gaps") or []),
-                    unresolved_questions=list(
-                        final_state.get("unresolved_questions") or []
-                    ),
+                    unresolved_questions=list(final_state.get("unresolved_questions") or []),
                     errors=list(final_state.get("errors") or []),
                     warnings=list(final_state.get("warnings") or []),
                 )
-                yield _status_event("failed", detail)
-                yield _error_event(run_entry["report"], detail)
+                _emit_status("failed", detail)
+                _emit_error(run_entry["report"], detail)
                 return
 
             for ev in mapped_report.get("evidence") or []:
@@ -572,8 +603,24 @@ async def stream_investigation_run(
                     evidence_cache[eid] = ev
             run_entry["report"] = mapped_report
             run_entry["status"] = "completed"
-            yield _status_event("completed")
-            yield format_sse_event("final", mapped_report)
+            run_entry["stage"] = "completed"
+            run_entry["finished_at"] = datetime.now(UTC).isoformat()
+            _persist("completed")
+            _emit_status("completed")
+            _emit_run_event(run_entry, "final", mapped_report)
+        except asyncio.CancelledError:
+            detail = "Investigation was cancelled."
+            run_entry["status"] = "cancelled"
+            run_entry["stage"] = "cancelled"
+            run_entry["finished_at"] = datetime.now(UTC).isoformat()
+            run_entry["error"] = detail
+            _persist("cancelled")
+            _emit_status("cancelled", detail)
+            _emit_run_event(
+                run_entry,
+                "error",
+                {"run_id": run_id, "status": "cancelled", "error": detail, "detail": detail, "gaps": []},
+            )
         except GraphRecursionError as exc:
             logger.error("Investigation SSE hit LangGraph recursion limit: %s", exc)
             detail = (
@@ -588,8 +635,8 @@ async def stream_investigation_run(
                 errors=[f"GraphRecursionError: {exc}"],
                 providers_unavailable=False,
             )
-            yield _status_event("failed", detail)
-            yield _error_event(mapped, detail)
+            _emit_status("failed", detail)
+            _emit_error(mapped, detail)
         except Exception as exc:
             logger.exception("Investigation SSE failed (%s)", type(exc).__name__)
             detail = (
@@ -603,16 +650,161 @@ async def stream_investigation_run(
                 unresolved_questions=list(final_state.get("unresolved_questions") or []),
                 errors=[f"{type(exc).__name__}: {exc}"],
             )
-            yield _status_event("failed", detail)
-            yield _error_event(mapped, detail)
+            _emit_status("failed", detail)
+            _emit_error(mapped, detail)
         finally:
-            if run_entry.get("status") not in {"completed", "failed"}:
-                run_entry["status"] = "failed"
-                run_entry["error"] = run_entry.get("error") or "Investigation stream closed."
             _CURRENT_TRACKER.reset(audit_token)
             aclose = getattr(stream_iter, "aclose", None)
             if callable(aclose):
                 await aclose()
+
+    if semaphore is not None:
+        async with semaphore:
+            await _run_body()
+    else:
+        await _run_body()
+
+
+@router.post("/api/investigate", tags=["investigate"])
+async def start_investigation(
+    payload: InvestigateRequest,
+    request: Request,
+    investigation_graph: Any = Depends(get_investigation_graph),  # noqa: B008
+    store: dict[str, dict[str, Any]] = Depends(get_investigations_store),  # noqa: B008
+    evidence_cache: dict[str, dict[str, Any]] = Depends(get_evidence_cache),  # noqa: B008
+    run_store: Any = Depends(get_persistent_run_store),  # noqa: B008
+    rate_limiter: Any = Depends(get_rate_limiter),  # noqa: B008
+) -> dict[str, str]:
+    """Create a new investigation run and start it in the background."""
+    if rate_limiter is not None:
+        rate_limiter.check(request)
+    run_id = f"run-{uuid4().hex[:12]}"
+    now = datetime.now(UTC).isoformat()
+    run_entry: dict[str, Any] = {
+        "run_id": run_id,
+        "kind": "investigation",
+        "question": payload.question.strip(),
+        "depth": payload.depth,
+        "status": "accepted",
+        "stage": "queued",
+        "started_at": now,
+        "finished_at": None,
+        "degraded": False,
+        "sources_touched": [],
+        "trace_events": [],
+        "events": [],
+        "subscribers": set(),
+        "report": None,
+        "error": None,
+        "cancelled": False,
+    }
+    store[run_id] = run_entry
+    if run_store is not None:
+        try:
+            run_store.upsert_run(
+                run_id=run_id,
+                kind="investigation",
+                question=run_entry["question"],
+                depth=payload.depth,
+                status="accepted",
+                stage="queued",
+                started_at=now,
+            )
+        except Exception as exc:
+            logger.warning("Failed to persist initial run %s: %s", run_id, exc)
+
+    semaphore = getattr(request.app.state, "run_semaphore", None)
+    tasks = getattr(request.app.state, "run_tasks", None)
+    if tasks is None:
+        tasks = {}
+        request.app.state.run_tasks = tasks
+    task = asyncio.create_task(
+        _execute_investigation_background(
+            run_id=run_id,
+            run_entry=run_entry,
+            investigation_graph=investigation_graph,
+            evidence_cache=evidence_cache,
+            run_store=run_store,
+            semaphore=semaphore,
+        )
+    )
+    tasks[run_id] = task
+    task.add_done_callback(lambda _t: tasks.pop(run_id, None))
+    return {"run_id": run_id, "status": "accepted"}
+
+
+@router.get("/api/investigate/{run_id}/stream", tags=["investigate"])
+async def stream_investigation_run(
+    run_id: str,
+    request: Request,
+    store: dict[str, dict[str, Any]] = Depends(get_investigations_store),  # noqa: B008
+    run_store: Any = Depends(get_persistent_run_store),  # noqa: B008
+) -> StreamingResponse:
+    """Stream investigation progress via SSE with Last-Event-ID replay and heartbeats."""
+    run_entry = store.get(run_id)
+    if run_entry is None and run_store is not None:
+        persisted = run_store.get_run(run_id)
+        if persisted is not None:
+            run_entry = {
+                **persisted,
+                "events": [],
+                "subscribers": set(),
+            }
+            if persisted.get("status") == "completed" and persisted.get("report"):
+                run_entry["events"] = [
+                    (1, "status", {"run_id": run_id, "status": "completed", "detail": ""}),
+                    (2, "final", persisted["report"]),
+                ]
+            elif persisted.get("status") in {"failed", "cancelled"}:
+                detail = str(persisted.get("error") or "Run did not complete.")
+                run_entry["events"] = [
+                    (1, "status", {"run_id": run_id, "status": persisted["status"], "detail": detail}),
+                    (2, "error", {"run_id": run_id, "status": persisted["status"], "error": detail, "detail": detail, "gaps": []}),
+                ]
+    if run_entry is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Investigation run '{run_id}' not found.",
+        )
+
+    last_id_raw = request.headers.get("Last-Event-ID", "").strip()
+    try:
+        last_event_id = int(last_id_raw) if last_id_raw else 0
+    except ValueError:
+        last_event_id = 0
+
+    async def _generator():
+        queue: asyncio.Queue[tuple[int, str, dict[str, Any]]] = asyncio.Queue()
+        subscribers: set[asyncio.Queue[Any]] = run_entry.setdefault("subscribers", set())
+        subscribers.add(queue)
+        sent_id = last_event_id
+        try:
+            for ev_id, ev_name, ev_data in list(run_entry.get("events") or []):
+                if ev_id > sent_id:
+                    sent_id = ev_id
+                    yield format_sse_event(ev_name, ev_data, event_id=ev_id)
+                    if ev_name in {"final", "error"}:
+                        return
+
+            if run_entry.get("status") in {"completed", "failed", "cancelled"}:
+                return
+
+            while True:
+                if await request.is_disconnected():
+                    return
+                try:
+                    ev_id, ev_name, ev_data = await asyncio.wait_for(queue.get(), timeout=15.0)
+                except TimeoutError:
+                    yield ": heartbeat\n\n"
+                    continue
+                if ev_id <= sent_id:
+                    continue
+                sent_id = ev_id
+                yield format_sse_event(ev_name, ev_data, event_id=ev_id)
+                if ev_name in {"final", "error"}:
+                    return
+        finally:
+            subscribers.discard(queue)
 
     return StreamingResponse(
         _generator(),
@@ -625,13 +817,65 @@ async def stream_investigation_run(
     )
 
 
+@router.get("/api/investigate/{run_id}/status", tags=["investigate"])
+async def get_investigation_status_endpoint(
+    run_id: str,
+    store: dict[str, dict[str, Any]] = Depends(get_investigations_store),  # noqa: B008
+    run_store: Any = Depends(get_persistent_run_store),  # noqa: B008
+) -> dict[str, Any]:
+    """Return lightweight live status for polling fallback and reload recovery."""
+    run_entry = store.get(run_id)
+    if run_entry is None and run_store is not None:
+        run_entry = run_store.get_run(run_id)
+    if run_entry is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Investigation run '{run_id}' not found.",
+        )
+    return {
+        "run_id": run_id,
+        "status": str(run_entry.get("status") or "accepted"),
+        "stage": str(run_entry.get("stage") or "queued"),
+        "started_at": run_entry.get("started_at"),
+        "finished_at": run_entry.get("finished_at"),
+        "degraded": bool(run_entry.get("degraded", False)),
+        "sources_touched": list(run_entry.get("sources_touched") or []),
+        "error": run_entry.get("error"),
+        "has_report": run_entry.get("report") is not None,
+    }
+
+
+@router.post("/api/investigate/{run_id}/cancel", tags=["investigate"])
+async def cancel_investigation_run(
+    run_id: str,
+    request: Request,
+    store: dict[str, dict[str, Any]] = Depends(get_investigations_store),  # noqa: B008
+) -> dict[str, str]:
+    """Cancel an active investigation run."""
+    run_entry = store.get(run_id)
+    if run_entry is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Investigation run '{run_id}' not found.",
+        )
+    run_entry["cancelled"] = True
+    tasks = getattr(request.app.state, "run_tasks", None) or {}
+    task = tasks.get(run_id)
+    if task is not None and not task.done():
+        task.cancel()
+    return {"run_id": run_id, "status": "cancelled"}
+
+
 @router.get("/api/investigate/{run_id}/report", tags=["investigate"])
 async def get_investigation_report_endpoint(
     run_id: str,
     store: dict[str, dict[str, Any]] = Depends(get_investigations_store),  # noqa: B008
+    run_store: Any = Depends(get_persistent_run_store),  # noqa: B008
 ) -> dict[str, Any]:
-    """Return the report for ``run_id``, including explicit failed reports."""
+    """Return the report for ``run_id``, including persisted and failed reports."""
     run_entry = store.get(run_id)
+    if run_entry is None and run_store is not None:
+        run_entry = run_store.get_run(run_id)
     if run_entry is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -643,7 +887,7 @@ async def get_investigation_report_endpoint(
         return report
 
     run_status = str(run_entry.get("status") or "accepted")
-    if run_status in {"accepted", "running"}:
+    if run_status in {"accepted", "queued", "running"}:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
@@ -668,9 +912,12 @@ async def get_investigation_report_endpoint(
 async def get_investigation_debug_endpoint(
     run_id: str,
     store: dict[str, dict[str, Any]] = Depends(get_investigations_store),  # noqa: B008
+    run_store: Any = Depends(get_persistent_run_store),  # noqa: B008
 ) -> dict[str, Any]:
     """Return instrumentation and debug trace for ``run_id``."""
     run_entry = store.get(run_id)
+    if run_entry is None and run_store is not None:
+        run_entry = run_store.get_run(run_id)
     if run_entry is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -686,6 +933,50 @@ async def get_investigation_debug_endpoint(
         "llm_usage": report.get("llm_usage") or {},
         "debug_trace": run_entry.get("debug_trace") or {},
     }
+
+
+@router.get("/api/runs", tags=["investigate"])
+async def list_runs_endpoint(
+    limit: int = 50,
+    run_store: Any = Depends(get_persistent_run_store),  # noqa: B008
+) -> list[dict[str, Any]]:
+    """List recent persisted investigation and chat runs."""
+    if run_store is None:
+        return []
+    return run_store.list_runs(limit=limit)
+
+
+@router.delete("/api/runs/{run_id}", tags=["investigate"])
+async def delete_run_endpoint(
+    run_id: str,
+    store: dict[str, dict[str, Any]] = Depends(get_investigations_store),  # noqa: B008
+    run_store: Any = Depends(get_persistent_run_store),  # noqa: B008
+) -> dict[str, Any]:
+    """Delete a persisted run from history."""
+    store.pop(run_id, None)
+    deleted = run_store.delete_run(run_id) if run_store is not None else False
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Run '{run_id}' not found.",
+        )
+    return {"run_id": run_id, "deleted": True}
+
+
+@router.post("/api/feedback", tags=["investigate"])
+async def submit_feedback_endpoint(
+    payload: FeedbackRequest,
+    run_store: Any = Depends(get_persistent_run_store),  # noqa: B008
+) -> dict[str, Any]:
+    """Store user feedback (helpful / wrong_fact) for a run."""
+    if run_store is None:
+        return {"saved": False}
+    fid = run_store.add_feedback(
+        run_id=payload.run_id,
+        rating=payload.rating,
+        note=payload.note,
+    )
+    return {"saved": True, "feedback_id": fid}
 
 
 @router.get("/api/evidence/{evidence_id}", tags=["evidence"])
@@ -808,16 +1099,33 @@ async def list_sources(
 
 @router.post("/api/sources/upload", tags=["sources"])
 async def upload_source_file(
+    request: Request,
     file: UploadFile = File(...),  # noqa: B008
     registry: ToolRegistry = Depends(get_tool_registry),  # noqa: B008
+    settings: ApiSettings = Depends(get_api_settings),  # noqa: B008
+    rate_limiter: Any = Depends(get_rate_limiter),  # noqa: B008
 ) -> dict[str, Any]:
     """Save an uploaded source file to ``data/raw/`` and ingest in real mode."""
-    filename = Path(file.filename or "uploaded_source.txt").name
-    raw_dir = Path("data/raw")
-    raw_dir.mkdir(parents=True, exist_ok=True)
-    target_path = raw_dir / filename
+    if rate_limiter is not None:
+        rate_limiter.check(request)
+    filename = sanitize_upload_filename(file.filename)
+    max_bytes = max(1, settings.max_upload_mb) * 1024 * 1024
 
-    content = await file.read()
+    raw_dir = Path(settings.raw_data_dir)
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    target_path = (raw_dir / filename).resolve()
+    if not target_path.is_relative_to(raw_dir.resolve()):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid upload path.",
+        )
+
+    content = await file.read(max_bytes + 1)
+    if len(content) > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File exceeds maximum allowed size ({settings.max_upload_mb} MB).",
+        )
     target_path.write_bytes(content)
 
     if registry.mode == "real":
@@ -832,7 +1140,7 @@ async def upload_source_file(
             logger.error("Ingestion failed for uploaded file '%s': %s", filename, exc)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"File saved but ingestion failed: {exc}",
+                detail="File saved, but ingestion failed. Check server logs.",
             ) from exc
 
     lower = filename.lower()

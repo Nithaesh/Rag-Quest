@@ -48,6 +48,15 @@
   --bg-aura-2: rgba(82, 179, 170, 0.15);
   --bg-aura-3: rgba(172, 134, 189, 0.12);
 
+  /* Semantic status, focus & elevation tokens */
+  --error: #E07A7A;
+  --error-bg: rgba(224, 122, 122, 0.14);
+  --success: #A9CBB0;
+  --warning: #D4A94E;
+  --focus-ring: #A9CBB0;
+  --shadow-card: 0 10px 28px rgba(10, 14, 10, 0.24);
+  --shadow-overlay: 0 18px 48px rgba(10, 14, 10, 0.45);
+
   color-scheme: dark;
 }
 
@@ -62,10 +71,10 @@
   --hairline: rgba(29, 36, 28, 0.12);
   --hairline-strong: rgba(29, 36, 28, 0.30);
 
-  --sage-mint: #6D9B78;
-  --sage-mint-ink: #F5F8F4;
+  --sage-mint: #437652;
+  --sage-mint-ink: #FFFFFF;
   --sage-olive: #566857;
-  --amber-outline: #A67E2B;
+  --amber-outline: #9A6F1C;
 
   --doc: #4C6A92;
   --sql: #1F8A8A;
@@ -76,6 +85,14 @@
   --bg-aura-1: rgba(109, 155, 120, 0.24);
   --bg-aura-2: rgba(76, 106, 146, 0.16);
   --bg-aura-3: rgba(166, 126, 43, 0.13);
+
+  --error: #B43C3C;
+  --error-bg: rgba(180, 60, 60, 0.10);
+  --success: #437652;
+  --warning: #9A6F1C;
+  --focus-ring: #437652;
+  --shadow-card: 0 8px 24px rgba(29, 36, 28, 0.08);
+  --shadow-overlay: 0 16px 40px rgba(29, 36, 28, 0.18);
 
   color-scheme: light;
 }
@@ -106,6 +123,14 @@
   --bg-aura-1: rgba(212, 180, 117, 0.18);
   --bg-aura-2: rgba(73, 184, 176, 0.16);
   --bg-aura-3: rgba(120, 162, 212, 0.16);
+
+  --error: #E47D7D;
+  --error-bg: rgba(228, 125, 125, 0.14);
+  --success: #79B87A;
+  --warning: #E0AC52;
+  --focus-ring: #D4B475;
+  --shadow-card: 0 10px 28px rgba(5, 8, 14, 0.32);
+  --shadow-overlay: 0 18px 48px rgba(5, 8, 14, 0.55);
 
   color-scheme: dark;
 }
@@ -540,10 +565,56 @@ body {
   .bottom-dock * {
     transition: none !important;
   }
+  .skeleton-block {
+    animation: none !important;
+  }
   ::view-transition-old(root),
   ::view-transition-new(root) {
     animation-duration: 0ms !important;
   }
+}
+
+/* Focus visibility, skip-link, skeleton shimmer, and mobile safe area */
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  padding: 0.65rem 1.1rem;
+  background-color: var(--sage-mint);
+  color: var(--sage-mint-ink);
+  border-radius: var(--radius-pill);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  left: 1rem;
+  top: 1rem;
+}
+
+@keyframes skeleton-pulse {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.skeleton-block {
+  background-color: var(--surface-raised);
+  border-radius: 10px;
+  animation: skeleton-pulse 1.6s var(--ease-inout) infinite;
+}
+
+.bottom-dock {
+  margin-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 @media print {

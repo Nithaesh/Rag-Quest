@@ -18,18 +18,201 @@ export interface SourceItem {
   uploadedAt: string;
 }
 
+export interface RunStatusResponse {
+  run_id: string;
+  status: InvestigationRunStatus | "queued" | "cancelled";
+  stage: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  degraded?: boolean;
+  sources_touched?: string[];
+  error?: string | null;
+  has_report?: boolean;
+}
+
+export interface RunSummaryItem {
+  run_id: string;
+  kind: "investigation" | "chat";
+  question: string;
+  depth: number;
+  status: string;
+  stage: string;
+  started_at: string;
+  finished_at?: string | null;
+  degraded?: boolean;
+  error_detail?: string | null;
+  sources_touched?: string[];
+}
+
+export interface ReadinessResponse {
+  ready: boolean;
+  tool_mode: string;
+  data_ready: boolean;
+  llm_ready: boolean;
+  degraded: boolean;
+  warnings?: string[];
+}
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  requestId: string;
+  retryAfterSeconds?: number;
+
+  constructor(
+    message: string,
+    opts: { status: number; code: string; requestId: string; retryAfterSeconds?: number },
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = opts.status;
+    this.code = opts.code;
+    this.requestId = opts.requestId;
+    this.retryAfterSeconds = opts.retryAfterSeconds;
+  }
+}
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
+
+let _reachabilityListener: ((reachable: boolean) => void) | null = null;
+export function onBackendReachabilityChange(cb: (reachable: boolean) => void): () => void {
+  _reachabilityListener = cb;
+  return () => {
+    if (_reachabilityListener === cb) _reachabilityListener = null;
+  };
+}
+
+function generateRequestId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `req-${crypto.randomUUID().slice(0, 12)}`;
+  }
+  return `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function mapHttpStatusToMessage(status: number, serverMessage?: string, retryAfter?: number): string {
+  if (status === 400) return serverMessage || "The request could not be processed. Please check your input.";
+  if (status === 401) return "Authentication is required to access this workspace.";
+  if (status === 403) return "You do not have permission to perform this action.";
+  if (status === 404) return serverMessage || "The requested resource could not be found.";
+  if (status === 408) return "The request timed out. Please try again.";
+  if (status === 409) return serverMessage || "The run is still in progress.";
+  if (status === 413) return serverMessage || "The uploaded file exceeds the size limit.";
+  if (status === 422) return serverMessage || "Please check the fields and try again.";
+  if (status === 429) {
+    return retryAfter
+      ? `Rate limit reached. Please wait ${retryAfter}s before trying again.`
+      : "Too many requests. Please wait a moment before trying again.";
+  }
+  if (status >= 500) return "The server encountered an error. Please try again shortly.";
+  return serverMessage || `Request failed (${status}).`;
+}
+
+export async function apiFetch(
+  path: string,
+  init: RequestInit & { timeoutMs?: number; retries?: number; idempotencyKey?: string } = {},
+): Promise<Response> {
+  const { timeoutMs = 20000, retries, idempotencyKey, headers, ...rest } = init;
+  const method = (rest.method ?? "GET").toUpperCase();
+  const maxRetries = retries ?? (method === "GET" ? 2 : 0);
+  const requestId = generateRequestId();
+
+  let attempt = 0;
+  while (true) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    const mergedHeaders = new Headers(headers);
+    mergedHeaders.set("X-Request-ID", requestId);
+    if (idempotencyKey) {
+      mergedHeaders.set("Idempotency-Key", idempotencyKey);
+    }
+
+    try {
+      const resp = await fetch(`${API_BASE}${path}`, {
+        ...rest,
+        headers: mergedHeaders,
+        signal: controller.signal,
+      });
+      window.clearTimeout(timer);
+      _reachabilityListener?.(true);
+
+      if (!resp.ok) {
+        if (method === "GET" && resp.status >= 500 && attempt < maxRetries) {
+          attempt += 1;
+          await new Promise((r) => window.setTimeout(r, 350 * 2 ** (attempt - 1)));
+          continue;
+        }
+        let body: { code?: string; message?: string; detail?: string; request_id?: string } = {};
+        try {
+          body = (await resp.json()) as typeof body;
+        } catch {
+          // non-JSON response
+        }
+        const retryHeader = resp.headers.get("Retry-After");
+        const retryAfterSeconds = retryHeader ? Number.parseInt(retryHeader, 10) || undefined : undefined;
+        const respReqId = resp.headers.get("X-Request-ID") || body.request_id || requestId;
+        const rawMsg = typeof body.message === "string" ? body.message : typeof body.detail === "string" ? body.detail : undefined;
+        throw new ApiError(mapHttpStatusToMessage(resp.status, rawMsg, retryAfterSeconds), {
+          status: resp.status,
+          code: body.code || `HTTP_${resp.status}`,
+          requestId: respReqId,
+          retryAfterSeconds,
+        });
+      }
+      return resp;
+    } catch (err) {
+      window.clearTimeout(timer);
+      if (err instanceof ApiError) {
+        throw err;
+      }
+      const isAbort = err instanceof DOMException && err.name === "AbortError";
+      if (!isAbort && attempt < maxRetries) {
+        attempt += 1;
+        await new Promise((r) => window.setTimeout(r, 400 * 2 ** (attempt - 1)));
+        continue;
+      }
+      if (!isAbort) {
+        _reachabilityListener?.(false);
+      }
+      throw new ApiError(
+        isAbort ? "The request timed out. Please try again." : "Unable to reach the Clarion backend.",
+        {
+          status: isAbort ? 408 : 0,
+          code: isAbort ? "TIMEOUT" : "NETWORK_ERROR",
+          requestId,
+        },
+      );
+    }
+  }
+}
+
+export function getApiBaseUrl(): string {
+  return API_BASE;
+}
+
+export async function getHealthReadiness(mock = isMockMode()): Promise<ReadinessResponse> {
+  if (mock) {
+    return {
+      ready: true,
+      tool_mode: "mock",
+      data_ready: true,
+      llm_ready: true,
+      degraded: false,
+    };
+  }
+  const resp = await apiFetch("/api/health/readiness", { timeoutMs: 8000, retries: 1 });
+  return (await resp.json()) as ReadinessResponse;
+}
 
 export async function classifyQueryModeApi(
   question: string,
 ): Promise<"ask" | "investigate" | null> {
   try {
-    const resp = await fetch(`${API_BASE}/api/classify-mode`, {
+    const resp = await apiFetch("/api/classify-mode", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question }),
+      timeoutMs: 6000,
     });
-    if (!resp.ok) return null;
     const data = (await resp.json()) as { mode?: string };
     return data.mode === "ask" || data.mode === "investigate" ? data.mode : null;
   } catch {
@@ -63,6 +246,8 @@ export function detectSourceTypeFromFilename(filename: string): SourceType {
   return "DOC";
 }
 
+const _inFlightChat = new Map<string, Promise<AnswerResponse>>();
+
 export async function postChat(
   question: string,
   mock = isMockMode(),
@@ -78,36 +263,49 @@ export async function postChat(
     };
   }
 
-  const res = await fetch(`${API_BASE}/api/chat`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
-  });
-  if (!res.ok) {
-    throw new Error(`Chat request failed (${res.status})`);
-  }
-  const raw = (await res.json()) as Record<string, unknown>;
-  const rawEvidence = (raw.evidence as Record<string, unknown>[] | undefined) ?? [];
-  const mappedEvidence: Evidence[] = rawEvidence.map((ev) => ({
-    evidence_id: String(ev.evidence_id ?? ""),
-    source_type: (String(ev.source_type ?? "DOC").toUpperCase() as SourceType),
-    source_ref: String(ev.source_ref ?? ev.source_id ?? ""),
-    locator: String(ev.locator ?? ""),
-    citation: String(ev.citation ?? ""),
-    text: String(ev.text ?? ev.content ?? ""),
-    timestamp: ev.timestamp ? String(ev.timestamp) : undefined,
-    entities: Array.isArray(ev.entities) ? ev.entities.map(String) : [],
-    score: Number(ev.score ?? 0),
-    metadata: (ev.metadata as Record<string, unknown>) ?? {},
-  }));
+  const key = question.trim();
+  const existing = _inFlightChat.get(key);
+  if (existing) return existing;
 
-  return {
-    answer_markdown: String(raw.answer ?? raw.answer_markdown ?? ""),
-    claims: [],
-    evidence: mappedEvidence,
-    gaps: Array.isArray(raw.evidence_gaps) ? raw.evidence_gaps.map(String) : [],
-    confidence: String(raw.status ?? "completed"),
-  };
+  const reqPromise = (async () => {
+    const res = await apiFetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+      timeoutMs: 120000,
+      idempotencyKey: `chat-${key.slice(0, 32)}`,
+    });
+    const raw = (await res.json()) as Record<string, unknown>;
+    const rawEvidence = (raw.evidence as Record<string, unknown>[] | undefined) ?? [];
+    const mappedEvidence: Evidence[] = rawEvidence.map((ev) => ({
+      evidence_id: String(ev.evidence_id ?? ""),
+      source_type: (String(ev.source_type ?? "DOC").toUpperCase() as SourceType),
+      source_ref: String(ev.source_ref ?? ev.source_id ?? ""),
+      locator: String(ev.locator ?? ""),
+      citation: String(ev.citation ?? ""),
+      text: String(ev.text ?? ev.content ?? ""),
+      timestamp: ev.timestamp ? String(ev.timestamp) : undefined,
+      entities: Array.isArray(ev.entities) ? ev.entities.map(String) : [],
+      score: Number(ev.score ?? 0),
+      metadata: (ev.metadata as Record<string, unknown>) ?? {},
+    }));
+
+    return {
+      answer_markdown: String(raw.answer ?? raw.answer_markdown ?? ""),
+      claims: [],
+      evidence: mappedEvidence,
+      gaps: Array.isArray(raw.evidence_gaps) ? raw.evidence_gaps.map(String) : [],
+      confidence: String(raw.status ?? "completed"),
+    };
+  })();
+
+  _inFlightChat.set(key, reqPromise);
+  window.setTimeout(() => {
+    if (_inFlightChat.get(key) === reqPromise) {
+      _inFlightChat.delete(key);
+    }
+  }, 2000);
+  return reqPromise;
 }
 
 const _inFlightInvestigate = new Map<
@@ -131,25 +329,83 @@ export async function postInvestigate(
   }
 
   const reqPromise = (async () => {
-    const res = await fetch(`${API_BASE}/api/investigate`, {
+    const res = await apiFetch("/api/investigate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question, depth }),
+      timeoutMs: 15000,
+      idempotencyKey: `inv-${depth}-${question.trim().slice(0, 32)}`,
     });
-    if (!res.ok) {
-      throw new Error(`Investigation start failed (${res.status})`);
-    }
     return (await res.json()) as { run_id: string; status: InvestigationRunStatus };
   })();
 
   _inFlightInvestigate.set(key, reqPromise);
-  setTimeout(() => {
+  window.setTimeout(() => {
     if (_inFlightInvestigate.get(key) === reqPromise) {
       _inFlightInvestigate.delete(key);
     }
   }, 2000);
 
   return reqPromise;
+}
+
+export async function getInvestigationStatus(
+  runId: string,
+  mock = isMockMode(),
+): Promise<RunStatusResponse> {
+  if (mock) {
+    return {
+      run_id: runId,
+      status: "completed",
+      stage: "completed",
+      has_report: true,
+    };
+  }
+  const res = await apiFetch(`/api/investigate/${encodeURIComponent(runId)}/status`, {
+    timeoutMs: 8000,
+    retries: 1,
+  });
+  return (await res.json()) as RunStatusResponse;
+}
+
+export async function cancelInvestigation(
+  runId: string,
+  mock = isMockMode(),
+): Promise<void> {
+  if (mock) return;
+  await apiFetch(`/api/investigate/${encodeURIComponent(runId)}/cancel`, {
+    method: "POST",
+    timeoutMs: 8000,
+  });
+}
+
+export async function listRuns(mock = isMockMode()): Promise<RunSummaryItem[]> {
+  if (mock) return [];
+  const res = await apiFetch("/api/runs", { timeoutMs: 8000, retries: 1 });
+  return (await res.json()) as RunSummaryItem[];
+}
+
+export async function deleteRunApi(runId: string, mock = isMockMode()): Promise<void> {
+  if (mock) return;
+  await apiFetch(`/api/runs/${encodeURIComponent(runId)}`, {
+    method: "DELETE",
+    timeoutMs: 8000,
+  });
+}
+
+export async function postFeedback(
+  runId: string,
+  rating: "helpful" | "wrong_fact",
+  note = "",
+  mock = isMockMode(),
+): Promise<void> {
+  if (mock) return;
+  await apiFetch("/api/feedback", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ run_id: runId, rating, note }),
+    timeoutMs: 8000,
+  });
 }
 
 export function streamInvestigation(
@@ -159,6 +415,7 @@ export function streamInvestigation(
     onStatus?: (status: InvestigationRunStatus, detail?: string, gaps?: string[]) => void;
     onFinal: (report: InvestigationReport) => void;
     onError: (message: string, gaps?: string[]) => void;
+    onDisconnect?: () => void;
   },
   mock = isMockMode(),
 ): () => void {
@@ -173,23 +430,23 @@ export function streamInvestigation(
 
     callbacks.onStatus?.("running");
     events.forEach((ev, idx) => {
-      const id = window.setTimeout(() => {
+      const id = globalThis.setTimeout(() => {
         if (!cancelled) callbacks.onTrace(ev);
       }, idx * 450);
-      timers.push(id);
+      timers.push(id as unknown as number);
     });
 
-    const finalTimer = window.setTimeout(() => {
+    const finalTimer = globalThis.setTimeout(() => {
       if (!cancelled) {
         callbacks.onStatus?.("completed");
         callbacks.onFinal(report);
       }
     }, events.length * 450 + 250);
-    timers.push(finalTimer);
+    timers.push(finalTimer as unknown as number);
 
     return () => {
       cancelled = true;
-      timers.forEach((t) => window.clearTimeout(t));
+      timers.forEach((t) => globalThis.clearTimeout(t));
     };
   }
 
@@ -219,7 +476,7 @@ export function streamInvestigation(
     try {
       callbacks.onTrace(JSON.parse((e as MessageEvent).data) as TraceEvent);
     } catch {
-      callbacks.onError("Malformed trace event from server.");
+      // Ignore malformed trace frame safely
     }
   });
   es.addEventListener("final", (e) => {
@@ -255,10 +512,15 @@ export function streamInvestigation(
       } catch {
         callbacks.onError("Investigation failed.");
       }
+      close();
     } else if (!closed) {
-      callbacks.onError("Investigation stream disconnected before completion.");
+      close();
+      if (callbacks.onDisconnect) {
+        callbacks.onDisconnect();
+      } else {
+        callbacks.onError("Investigation stream disconnected before completion.");
+      }
     }
-    close();
   });
   return close;
 }
@@ -270,8 +532,10 @@ export async function getInvestigationReport(
   if (mock) {
     return fixtureData.report as unknown as InvestigationReport;
   }
-  const res = await fetch(`${API_BASE}/api/investigate/${encodeURIComponent(runId)}/report`);
-  if (!res.ok) throw new Error(`Failed to fetch report (${res.status})`);
+  const res = await apiFetch(`/api/investigate/${encodeURIComponent(runId)}/report`, {
+    timeoutMs: 12000,
+    retries: 1,
+  });
   return (await res.json()) as InvestigationReport;
 }
 
@@ -287,10 +551,16 @@ export async function getEvidence(
       ) ?? null
     );
   }
-  const res = await fetch(`${API_BASE}/api/evidence/${encodeURIComponent(id)}`);
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Failed to fetch evidence (${res.status})`);
-  return (await res.json()) as Evidence;
+  try {
+    const res = await apiFetch(`/api/evidence/${encodeURIComponent(id)}`, {
+      timeoutMs: 8000,
+      retries: 1,
+    });
+    return (await res.json()) as Evidence;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
+  }
 }
 
 export async function getSources(mock = isMockMode()): Promise<SourceItem[]> {
@@ -325,8 +595,7 @@ export async function getSources(mock = isMockMode()): Promise<SourceItem[]> {
       },
     ];
   }
-  const res = await fetch(`${API_BASE}/api/sources`);
-  if (!res.ok) throw new Error(`Failed to list sources (${res.status})`);
+  const res = await apiFetch("/api/sources", { timeoutMs: 12000, retries: 1 });
   return (await res.json()) as SourceItem[];
 }
 
@@ -354,13 +623,11 @@ export async function uploadSource(
   const form = new FormData();
   form.append("file", file);
   onProgress?.(35);
-  const res = await fetch(`${API_BASE}/api/sources/upload`, {
+  const res = await apiFetch("/api/sources/upload", {
     method: "POST",
     body: form,
+    timeoutMs: 60000,
   });
-  if (!res.ok) {
-    throw new Error(`Upload failed for ${file.name} (${res.status})`);
-  }
   onProgress?.(100);
   return (await res.json()) as SourceItem;
 }

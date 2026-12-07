@@ -13,7 +13,9 @@ from apps.api.dependencies import (
     ApiSettings,
     get_api_settings,
     get_evidence_cache,
+    get_persistent_run_store,
     get_qa_graph,
+    get_rate_limiter,
     get_tool_registry,
 )
 from apps.api.schemas.chat import ChatRequest, ChatResponse, HealthResponse
@@ -83,10 +85,15 @@ async def health_readiness(
 @router.post("/api/chat", response_model=ChatResponse, tags=["chat"])
 async def chat(
     payload: ChatRequest,
+    request: Request,
     qa_graph: Any = Depends(get_qa_graph),  # noqa: B008
     evidence_cache: dict[str, dict[str, Any]] = Depends(get_evidence_cache),  # noqa: B008
+    run_store: Any = Depends(get_persistent_run_store),  # noqa: B008
+    rate_limiter: Any = Depends(get_rate_limiter),  # noqa: B008
 ) -> ChatResponse:
     """Execute the Stage 3 LangGraph Q&A workflow and return the structured answer."""
+    if rate_limiter is not None:
+        rate_limiter.check(request)
     conversation_id = payload.conversation_id or str(uuid4())
     logger.info("Chat request received | conversation_id=%s", conversation_id)
 
@@ -105,10 +112,10 @@ async def chat(
                 usage_summary.get("used_local_ollama", False),
             )
     except LLMConfigurationError as exc:
-        logger.error("LLM configuration error | conversation_id=%s", conversation_id)
+        logger.error("LLM configuration error | conversation_id=%s detail=%s", conversation_id, exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"LLM configuration error: {exc}",
+            detail="LLM provider is not configured.",
         ) from exc
     except (LLMError, ToolError) as exc:
         logger.error(
@@ -140,6 +147,20 @@ async def chat(
         eid = str(ev.get("evidence_id", ""))
         if eid:
             evidence_cache[eid] = ev
+    if run_store is not None:
+        try:
+            run_store.upsert_run(
+                run_id=conversation_id,
+                kind="chat",
+                question=payload.question,
+                depth=1,
+                status="completed",
+                stage="completed",
+                report=response.model_dump(mode="json"),
+                sources_touched=list(response.sources_used),
+            )
+        except Exception as exc:
+            logger.warning("Failed to persist chat run %s: %s", conversation_id, exc)
     return response
 
 
@@ -148,8 +169,11 @@ async def chat_stream(
     payload: ChatRequest,
     request: Request,
     qa_graph: Any = Depends(get_qa_graph),  # noqa: B008
+    rate_limiter: Any = Depends(get_rate_limiter),  # noqa: B008
 ) -> StreamingResponse:
     """Stream Stage 3 LangGraph Q&A progress and final response via Server-Sent Events."""
+    if rate_limiter is not None:
+        rate_limiter.check(request)
     conversation_id = payload.conversation_id or str(uuid4())
     logger.info("SSE chat stream started | conversation_id=%s", conversation_id)
 

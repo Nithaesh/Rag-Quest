@@ -1,6 +1,7 @@
 import { FormEvent, MouseEvent, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { classifyQueryModeApi } from "../shared/api";
+import { classifyQueryModeApi, isMockMode } from "../shared/api";
+import { startTrackedRun } from "../shared/runService";
 import { useInvestigatorStore } from "../shared/store";
 import { withViewTransition } from "../shared/theme";
 import { SOURCE_COLOR_VAR, SourceType } from "../shared/types";
@@ -142,22 +143,41 @@ export function AskScreen() {
 
   const launchQuery = async (queryText: string) => {
     const trimmed = queryText.trim();
-    if (!trimmed) return;
+    if (!trimmed || isRouting) return;
     setIsRouting(true);
-    let resolvedMode = detectQueryModeLocal(trimmed).mode;
-    const apiMode = await classifyQueryModeApi(trimmed);
-    if (apiMode) {
-      resolvedMode = apiMode;
-    }
-    setIsRouting(false);
+    try {
+      let resolvedMode = detectQueryModeLocal(trimmed).mode;
+      const apiMode = await classifyQueryModeApi(trimmed);
+      if (apiMode) {
+        resolvedMode = apiMode;
+      }
 
-    const currentParams = new URLSearchParams(window.location.search);
-    const mockSuffix = currentParams.get("mock") === "1" ? "&mock=1" : "";
-    withViewTransition(() =>
-      navigate(
-        `/investigate?q=${encodeURIComponent(trimmed)}&mode=${resolvedMode}&depth=${depth}${mockSuffix}`,
-      ),
-    );
+      const currentParams = new URLSearchParams(window.location.search);
+      const mock = isMockMode(currentParams.toString() ? `?${currentParams.toString()}` : undefined);
+      const mockSuffix = currentParams.get("mock") === "1" ? "&mock=1" : "";
+
+      if (resolvedMode === "investigate") {
+        const runId = await startTrackedRun({
+          question: trimmed,
+          mode: "investigate",
+          depth,
+          mock,
+        });
+        withViewTransition(() =>
+          navigate(
+            `/investigate?q=${encodeURIComponent(trimmed)}&mode=investigate&depth=${depth}&run=${encodeURIComponent(runId)}${mockSuffix}`,
+          ),
+        );
+      } else {
+        withViewTransition(() =>
+          navigate(
+            `/investigate?q=${encodeURIComponent(trimmed)}&mode=ask&depth=${depth}${mockSuffix}`,
+          ),
+        );
+      }
+    } finally {
+      setIsRouting(false);
+    }
   };
 
   const handleSubmit = (e: FormEvent) => {

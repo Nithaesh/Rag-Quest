@@ -248,6 +248,15 @@ export function EvidenceDrawer({ evidence, onClose }: EvidenceDrawerProps) {
           <h2 className="text-lg font-medium m-0 mt-0.5" style={{ color: "var(--ink)" }}>
             {evidence.source_ref}
           </h2>
+          {evidence.timestamp && (
+            <div
+              className="text-[11px] font-citation mt-0.5"
+              title={`Local: ${new Date(evidence.timestamp).toLocaleString()}`}
+              style={{ color: "var(--muted)" }}
+            >
+              UTC: {evidence.timestamp}
+            </div>
+          )}
         </div>
 
         <button

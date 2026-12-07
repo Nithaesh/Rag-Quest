@@ -1,20 +1,29 @@
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { EvidenceDrawer } from "../evidence/EvidenceDrawer";
 import fixtureData from "../fixtures/trace.json";
 import {
   getEvidence,
+  getInvestigationReport,
   isMockMode,
-  postChat,
-  postInvestigate,
-  streamInvestigation,
+  postFeedback,
 } from "../shared/api";
 import type { ParsedCitation } from "../shared/CitationChip";
+import { useNotificationsStore } from "../shared/notificationsStore";
+import {
+  attachStreamToRun,
+  cancelTrackedRun,
+  startTrackedRun,
+} from "../shared/runService";
 import { useInvestigatorStore } from "../shared/store";
 import { withViewTransition } from "../shared/theme";
 import type { InvestigationReport, SourceType, TraceEvent } from "../shared/types";
 import { AnswerPane } from "./AnswerPane";
+import { InvestigationProgress } from "./InvestigationProgress";
+import { RunErrorCard } from "./RunErrorCard";
 import { TraceNodeItem, TraceRail } from "./TraceRail";
+
+const _strictModeStartDedupe = new Map<string, Promise<string>>();
 
 function inferSourceTypeFromTool(toolName: string, payload: Record<string, unknown>): SourceType {
   if (payload.source_type) {
@@ -58,141 +67,107 @@ function buildTraceNodes(events: TraceEvent[]): TraceNodeItem[] {
 }
 
 export function InvestigationScreen() {
-  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
   const mock = isMockMode(params.toString() ? `?${params.toString()}` : undefined);
   const question = params.get("q") || (mock ? fixtureData.question : "");
-  const mode = params.get("mode") || "investigate";
+  const mode = (params.get("mode") === "ask" ? "ask" : "investigate") as "ask" | "investigate";
   const depth = Number(params.get("depth") || 3);
+  const runIdParam = params.get("run");
 
-  const {
-    traceEvents,
-    report,
-    selectedEvidence,
-    isStreaming,
-    streamError,
-    runStatus,
-    failureGaps,
-    resetRun,
-    setRunId,
-    appendTraceEvent,
-    setReport,
-    setSelectedEvidence,
-    setStreaming,
-    setStreamError,
-    setRunStatus,
-    setFailureGaps,
-  } = useInvestigatorStore();
+  const { selectedEvidence, setSelectedEvidence, setReport: setLegacyReport, setRunId: setLegacyRunId } =
+    useInvestigatorStore();
+  const { runs, markRunRead } = useNotificationsStore();
+  const trackedRun = runIdParam ? runs[runIdParam] : undefined;
 
+  const [fetchedReport, setFetchedReport] = useState<InvestigationReport | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
   const [highlightedSource, setHighlightedSource] = useState<SourceType | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [feedbackSent, setFeedbackSent] = useState<"helpful" | "wrong_fact" | null>(null);
 
   useEffect(() => {
-    if (!question.trim()) {
-      setStreaming(false);
-      setRunStatus("idle");
-      return;
-    }
-    let cleanup: (() => void) | undefined;
-    let active = true;
+    if (!question.trim()) return;
 
-    resetRun();
-
-    void (async () => {
-      try {
-        if (mode === "ask") {
-          const answer = await postChat(question, mock);
-          if (!active) return;
-          const qaReport: InvestigationReport = {
-            title: question,
-            summary: answer.answer_markdown,
-            status: "completed",
-            hypotheses: [],
-            ranked_root_causes: [],
-            recommendations: [],
-            timeline: [],
-            contradictions: [],
-            gaps: answer.gaps,
-            evidence: answer.evidence,
-            report_markdown: answer.answer_markdown,
-          };
-          setReport(qaReport);
-          setRunStatus("completed");
-          setStreaming(false);
-          return;
+    if (runIdParam) {
+      const currentRun = useNotificationsStore.getState().runs[runIdParam];
+      if (currentRun) {
+        if (currentRun.status === "running" || currentRun.status === "queued") {
+          attachStreamToRun(runIdParam, mock);
         }
-
-        const { run_id, status } = await postInvestigate(question, mock, depth);
-        if (!active) return;
-        setRunId(run_id);
-        setRunStatus(status);
-
-        cleanup = streamInvestigation(
-          run_id,
-          {
-            onTrace: (ev) => appendTraceEvent(ev),
-            onStatus: (nextStatus, detail, gaps) => {
-              setRunStatus(nextStatus);
-              if (gaps?.length) setFailureGaps(gaps);
-              if (nextStatus === "failed") {
-                setStreamError(detail || "Investigation failed.");
-                setStreaming(false);
-              }
-            },
-            onFinal: (finalReport) => {
-              setReport(finalReport);
-              if (finalReport.status === "failed") {
-                setRunStatus("failed");
-                setStreamError(
-                  finalReport.status_detail ||
-                    "Investigation failed to produce a verified conclusion.",
-                );
-                setFailureGaps(finalReport.gaps ?? []);
-                setStreaming(false);
-                return;
-              }
-              setRunStatus("completed");
-              setStreaming(false);
-            },
-            onError: (msg, gaps) => {
-              setStreamError(msg);
-              setFailureGaps(gaps ?? []);
-              setRunStatus("failed");
-              setStreaming(false);
-            },
-          },
-          mock,
-        );
-      } catch (err) {
-        if (!active) return;
-        const msg = err instanceof Error ? err.message : "Investigation request failed.";
-        setStreamError(msg);
-        setRunStatus("failed");
-        setStreaming(false);
+        return;
       }
-    })();
+      // Run ID not in local store (e.g. shared URL): fetch report
+      let active = true;
+      void getInvestigationReport(runIdParam, mock)
+        .then((rep) => {
+          if (active) setFetchedReport(rep);
+        })
+        .catch((err) => {
+          if (active) {
+            setLocalError(err instanceof Error ? err.message : "Could not load run.");
+          }
+        });
+      return () => {
+        active = false;
+      };
+    }
+
+    const dedupeKey = `${mode}|${depth}|${question.trim()}`;
+    let startPromise = _strictModeStartDedupe.get(dedupeKey);
+    if (!startPromise) {
+      startPromise = startTrackedRun({ question, mode, depth, mock });
+      _strictModeStartDedupe.set(dedupeKey, startPromise);
+      window.setTimeout(() => {
+        if (_strictModeStartDedupe.get(dedupeKey) === startPromise) {
+          _strictModeStartDedupe.delete(dedupeKey);
+        }
+      }, 3000);
+    }
+
+    let active = true;
+    void startPromise
+      .then((newRunId) => {
+        if (!active) return;
+        const next = new URLSearchParams(window.location.search);
+        next.set("run", newRunId);
+        setParams(next, { replace: true });
+      })
+      .catch((err) => {
+        if (active) {
+          setLocalError(err instanceof Error ? err.message : "Failed to start request.");
+        }
+      });
 
     return () => {
       active = false;
-      cleanup?.();
     };
-  }, [
-    question,
-    mode,
-    depth,
-    mock,
-    resetRun,
-    setRunId,
-    appendTraceEvent,
-    setReport,
-    setStreaming,
-    setStreamError,
-    setRunStatus,
-    setFailureGaps,
-  ]);
+  }, [depth, mock, mode, question, runIdParam, setParams]);
 
-  const nodes = useMemo(() => buildTraceNodes(traceEvents), [traceEvents]);
+  const activeReport = trackedRun?.report ?? fetchedReport;
+  const activeTraceEvents = trackedRun?.traceEvents ?? [];
+  const isRunning =
+    Boolean(question.trim()) &&
+    !activeReport &&
+    !localError &&
+    trackedRun?.status !== "failed" &&
+    trackedRun?.status !== "cancelled";
+
+  useEffect(() => {
+    if (trackedRun?.id && trackedRun.status === "ready" && trackedRun.unread) {
+      markRunRead(trackedRun.id);
+    }
+    if (activeReport) {
+      setLegacyReport(activeReport);
+      if (runIdParam) setLegacyRunId(runIdParam);
+    }
+  }, [activeReport, markRunRead, runIdParam, setLegacyReport, setLegacyRunId, trackedRun]);
+
+  const nodes = useMemo(() => buildTraceNodes(activeTraceEvents), [activeTraceEvents]);
 
   const handleSelectCitation = async (citation: ParsedCitation) => {
-    const localMatch = report?.evidence.find(
+    const localMatch = activeReport?.evidence.find(
       (ev) => ev.citation === citation.raw || ev.citation.includes(citation.reference),
     );
     const resolved = localMatch ?? (await getEvidence(citation.reference, mock));
@@ -205,35 +180,56 @@ export function InvestigationScreen() {
     withViewTransition(() => setSelectedEvidence(null));
   };
 
+  const handleRetry = async () => {
+    setLocalError(null);
+    setFetchedReport(null);
+    const newId = await startTrackedRun({ question, mode, depth, mock });
+    const next = new URLSearchParams(params);
+    next.set("run", newId);
+    setParams(next, { replace: true });
+  };
+
+  const handleCancel = async () => {
+    if (!runIdParam) return;
+    setCancelling(true);
+    await cancelTrackedRun(runIdParam, mock);
+    setCancelling(false);
+  };
+
+  const handleCopyAnswer = () => {
+    if (!activeReport) return;
+    void navigator.clipboard
+      ?.writeText(activeReport.report_markdown || activeReport.summary)
+      .then(() => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 2000);
+      })
+      .catch(() => undefined);
+  };
+
+  const handleFeedback = async (rating: "helpful" | "wrong_fact") => {
+    if (!runIdParam) return;
+    setFeedbackSent(rating);
+    await postFeedback(runIdParam, rating, "", mock).catch(() => undefined);
+  };
+
+  const errorMsg = localError || (trackedRun?.status === "failed" ? trackedRun.errorMessage : null);
+  const isCancelled = trackedRun?.status === "cancelled";
+
   return (
-    <main className="px-6 md:px-10 py-8 flex flex-col md:flex-row gap-8 md:gap-12">
+    <main className="px-6 md:px-10 py-8 pb-32 flex flex-col md:flex-row gap-8 md:gap-12">
       <TraceRail nodes={nodes} highlightedSource={highlightedSource} />
 
       <div className="flex-1 min-w-0">
-        {streamError && (
-          <div
-            role="alert"
-            className="mb-6 p-3 text-sm"
-            style={{
-              backgroundColor: "var(--surface)",
-              border: "1px solid var(--log)",
-              borderRadius: "var(--radius-control)",
-              color: "var(--ink)",
-            }}
-          >
-            <p className="m-0 font-medium">Investigation failed</p>
-            <p className="m-0 mt-1">{streamError}</p>
-            {failureGaps.length > 0 && (
-              <div className="mt-2">
-                <p className="m-0 font-medium">Unresolved evidence gaps</p>
-                <ul className="m-0 mt-1 pl-5 list-disc">
-                  {failureGaps.map((gap) => (
-                    <li key={gap}>{gap}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
+        {(errorMsg || isCancelled) && (
+          <RunErrorCard
+            message={errorMsg || "Investigation was cancelled."}
+            gaps={trackedRun?.gaps ?? []}
+            cancelled={isCancelled}
+            hasPartialResult={Boolean(activeReport)}
+            onRetry={() => void handleRetry()}
+            onEditQuestion={() => withViewTransition(() => navigate("/"))}
+          />
         )}
 
         {!question.trim() && (
@@ -247,35 +243,92 @@ export function InvestigationScreen() {
           </div>
         )}
 
-        {question.trim() && !report && isStreaming && (
-          <div className="max-w-[72ch]">
-            <h1
-              className="font-display m-0 mb-4"
-              style={{
-                fontSize: "clamp(2rem, 4.5vw, 3.5rem)",
-                color: "var(--ink)",
-              }}
-            >
-              {question}
-            </h1>
-            <p className="text-sm" role="status" style={{ color: "var(--muted)" }}>
-              {runStatus === "accepted"
-                ? "Investigation accepted. Opening the evidence stream..."
-                : "Investigation running: following the evidence thread across sources..."}
-            </p>
-          </div>
+        {isRunning && (
+          <InvestigationProgress
+            question={question}
+            currentStage={trackedRun?.stage || "understand_question"}
+            startedAt={trackedRun?.startedAt || new Date().toISOString()}
+            sourcesTouched={trackedRun?.sourcesTouched ?? []}
+            onCancel={() => void handleCancel()}
+            cancelling={cancelling}
+          />
         )}
 
-        {report && (
-          <div className="answer-arrival">
+        {activeReport && (
+          <div className="answer-arrival space-y-4">
+            {(activeReport.degraded_local_model ||
+              activeReport.providers_unavailable ||
+              activeReport.diagnostics?.degraded) && (
+              <div
+                className="inline-flex items-center gap-2 px-3 py-1 text-xs rounded-full"
+                style={{
+                  backgroundColor: "color-mix(in srgb, var(--warning) 16%, transparent)",
+                  color: "var(--warning)",
+                  border: "1px solid color-mix(in srgb, var(--warning) 35%, transparent)",
+                }}
+              >
+                Limited mode: fallback synthesis used
+              </div>
+            )}
+
             <AnswerPane
               question={question}
-              report={report}
+              report={activeReport}
               onSelectCitation={(c) => {
                 void handleSelectCitation(c);
               }}
               onHoverSource={setHighlightedSource}
             />
+
+            <div
+              className="max-w-[72ch] pt-4 flex flex-wrap items-center justify-between gap-3 text-xs"
+              style={{ borderTop: "1px solid var(--hairline)" }}
+            >
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={handleCopyAnswer} className="btn-tertiary-pill !py-1.5 !px-3.5 !text-xs">
+                  {copied ? "Copied with citations" : "Copy answer"}
+                </button>
+                {runIdParam && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      withViewTransition(() => navigate(`/report?run=${encodeURIComponent(runIdParam)}`))
+                    }
+                    className="btn-tertiary-pill !py-1.5 !px-3.5 !text-xs"
+                  >
+                    Open full report
+                  </button>
+                )}
+              </div>
+
+              {runIdParam && (
+                <div className="flex items-center gap-2" style={{ color: "var(--muted)" }}>
+                  <span>Was this accurate?</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleFeedback("helpful")}
+                    className="btn-tertiary-pill !py-1 !px-3 !text-xs"
+                    style={{
+                      borderColor:
+                        feedbackSent === "helpful" ? "var(--sage-mint)" : "var(--hairline)",
+                    }}
+                  >
+                    Helpful
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleFeedback("wrong_fact")}
+                    className="btn-tertiary-pill !py-1 !px-3 !text-xs"
+                    style={{
+                      borderColor:
+                        feedbackSent === "wrong_fact" ? "var(--warning)" : "var(--hairline)",
+                    }}
+                  >
+                    Wrong fact
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

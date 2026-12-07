@@ -20,11 +20,19 @@ class ApiSettings(BaseSettings):
         case_sensitive=False,
     )
 
-    api_title: str = "RagQuest API"
-    api_version: str = "0.1.0"
+    api_title: str = "Clarion API"
+    api_version: str = "0.2.0"
     api_cors_origins: str = (
         "http://localhost:3000,http://localhost:5173,http://127.0.0.1:5173"
     )
+    data_dir: str = "data/store"
+    raw_data_dir: str = "data/raw"
+    max_concurrent_runs: int = 3
+    rate_limit_per_minute: int = 30
+    max_upload_mb: int = 25
+    log_level: str = "INFO"
+    public_base_url: str = ""
+    serve_static_frontend: bool = True
 
     def cors_origin_list(self) -> list[str]:
         """Parse comma-separated CORS origins cleanly."""
@@ -88,3 +96,13 @@ def get_investigations_store(request: Request) -> dict[str, dict[str, Any]]:
         store = {}
         request.app.state.investigations = store
     return store
+
+
+def get_persistent_run_store(request: Request) -> Any:
+    """Return the SQLite-backed ``PersistentRunStore`` if initialized."""
+    return getattr(request.app.state, "run_store", None)
+
+
+def get_rate_limiter(request: Request) -> Any:
+    """Return the per-IP rate limiter on ``app.state``."""
+    return getattr(request.app.state, "rate_limiter", None)

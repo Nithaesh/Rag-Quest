@@ -15,9 +15,9 @@ export function SourcesScreen() {
   const { sources, loadSources, addFiles } = useInvestigatorStore();
 
   useEffect(() => {
-    void loadSources();
+    void loadSources(true);
     const timer = window.setInterval(() => {
-      void loadSources();
+      void loadSources(true);
     }, 5000);
     return () => window.clearInterval(timer);
   }, [loadSources]);

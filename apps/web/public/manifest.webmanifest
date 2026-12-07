@@ -1,0 +1,16 @@
+{
+  "name": "Clarion",
+  "short_name": "Clarion",
+  "description": "Universal multi-source RAG and forensic investigation workspace",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#2E352D",
+  "theme_color": "#252A24",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

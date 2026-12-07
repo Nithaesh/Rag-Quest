@@ -1,0 +1,27 @@
+services:
+  clarion:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      TOOL_MODE: ${TOOL_MODE:-real}
+      DATA_DIR: /app/data/store
+      RAW_DATA_DIR: /app/data/raw
+      SERVE_STATIC_FRONTEND: "true"
+    volumes:
+      - clarion_store:/app/data/store
+      - ./data/raw:/app/data/raw:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+
+volumes:
+  clarion_store:
