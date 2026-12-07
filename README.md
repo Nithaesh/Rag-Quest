@@ -27,8 +27,11 @@ Clarion answers direct document/knowledge questions in **Ask** mode and investig
   - Read-only DuckDB analytical SQL execution with `sqlglot` AST validation (`core/structured/validate.py`) and NL-to-SQL (`core/structured/nl2sql.py`).
   - Line-preserving log search and UTC timeline construction.
 - **FastAPI + SSE Backend (`apps/api/`) & Interactive React Frontend (`apps/web/`):**
-  - Real-time investigation streaming (`/api/investigate`, `/api/investigate/{run_id}/stream`), readiness diagnostics (`/api/health/readiness`), debug traces (`/api/investigate/{run_id}/debug`), and live source auto-sync + file upload (`/api/sources`, `/api/sources/upload`).
-  - Interactive React UI with Ask & Investigation views, Source Constellation, Evidence drawer, Report export (`/api/investigate/{run_id}/report`), theme-adaptive dynamic gradient backdrop (`dark`, `light`, `slate`), and a scroll-compact bottom navigation dock.
+  - Background-decoupled investigation execution with SSE streaming, `Last-Event-ID` replay, 15s heartbeats, polling fallback (`/api/investigate/{run_id}/status`), cancellation (`/api/investigate/{run_id}/cancel`), and SQLite run persistence (`/api/runs`).
+  - Readiness diagnostics (`/api/health/readiness`), debug traces (`/api/investigate/{run_id}/debug`), feedback (`/api/feedback`), and validated source auto-sync + file upload (`/api/sources`, `/api/sources/upload`).
+  - Interactive React UI with Ask & Investigation views, Source Constellation, Evidence drawer, Report export (`/api/investigate/{run_id}/report`), `⌘K` run history modal, persistent notification center (in-app panel, toasts, tab/favicon badges, optional desktop alerts), custom boot/skeleton/progress loading states, ErrorBoundary/404/offline recovery, theme-adaptive dynamic gradient backdrop (`dark`, `light`, `slate`), and a scroll-compact bottom navigation dock.
+- **Production Hardening & Packaging (`Dockerfile`, `docker-compose.yml`, `DEPLOY.md`):**
+  - Request ID tracking (`X-Request-ID`), structured JSON logs, per-IP rate limiting, security/CSP headers, consistent `{code, message, request_id}` error responses, and multi-stage non-root Docker packaging.
 
 ---
 
@@ -128,10 +131,14 @@ Key API endpoints:
 - `GET /health` & `GET /api/health/readiness` — store and LLM readiness checks
 - `POST /api/classify-mode` — automatic Ask vs. Investigate routing
 - `POST /api/chat` & `POST /api/chat/stream` — direct Ask mode Q&A
-- `POST /api/investigate` & `GET /api/investigate/{run_id}/stream` — start and stream an investigation
+- `POST /api/investigate` & `GET /api/investigate/{run_id}/stream` — start and stream an investigation (with `Last-Event-ID` replay & heartbeats)
+- `GET /api/investigate/{run_id}/status` & `POST /api/investigate/{run_id}/cancel` — polling fallback and cancellation
 - `GET /api/investigate/{run_id}/report` & `GET /api/investigate/{run_id}/debug` — report export, node trace, and diagnostics
+- `GET /api/runs`, `DELETE /api/runs/{run_id}`, & `POST /api/feedback` — persisted run history and accuracy feedback
 - `GET /api/evidence/{evidence_id}` — fetch verified evidence details
 - `GET /api/sources` & `POST /api/sources/upload` — list and upload/ingest source files in `data/raw/`
+
+For Docker, reverse-proxy (Nginx/Caddy), and PaaS/VM deployment instructions, see [DEPLOY.md](DEPLOY.md).
 
 ---
 
@@ -147,7 +154,8 @@ Key API endpoints:
 # Lint Python code
 .\.venv\Scripts\ruff.exe check .
 
-# Build frontend
+# Build & test frontend
 cd apps/web
 npm run build
+npm test
 ```
